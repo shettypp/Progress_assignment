@@ -1,0 +1,152 @@
+# Decision log
+
+## 2026-12-19 — Stage 1: Defer application design
+
+- **Decision:** Complete repository initialization only; wait for the next
+  instruction before choosing a stack or implementing application behavior.
+- **Reason:** The assignment requirements and technology choices have not yet
+  been provided.
+- **Status:** In effect.
+
+## 2026-12-19 — Stage 2: PostgreSQL modular monolith foundation
+
+- **Decision:** Use a modular monolith with separate collection, processing,
+  authentication, database, and presentation boundaries.
+- **Trade-off:** One deployable application is easier for a single developer
+  to explain, test, and operate than independently deployed microservices.
+- **Decision:** Use PostgreSQL, SQLAlchemy Core, parameterized SQL, and plain
+  SQL schema/seed files. PostgreSQL JSONB and composite foreign keys enforce
+  the required relationships directly in the database.
+- **Decision:** Depend on Psycopg 3 without its bundled binary extra because
+  this Windows environment's Application Control blocks the bundled DLL.
+  PostgreSQL's system `libpq` client library is therefore required for
+  connections.
+- **Rejected alternative:** SQLite is not used as a substitute for PostgreSQL;
+  it does not exercise the JSONB and PostgreSQL constraint behavior required
+  by this stage.
+- **Test boundary:** One database-engine configuration unit test uses an
+  in-memory SQLite URL because it does not test schema behavior. All
+  PostgreSQL-specific integration checks require PostgreSQL and are never run
+  against SQLite.
+- **Decision:** Give each source and metric a stable text key. Keep organization
+  and team scope on source, collection, raw, and metric rows where composite
+  foreign keys can validate it.
+- **Decision:** Make administrators global by storing no organization/team
+  membership. Managers and members must have both. A tracked source's optional
+  assigned user must belong to its own team.
+- **Decision:** Make metric retries idempotent with a unique key on source,
+  metric name, and observation timestamp. Run attempts are separately recorded
+  with an idempotency key and attempt number.
+- **Decision:** Label seed records as synthetic and retain the original
+  response separately from derived metrics. PyPI downloads and Hacker News
+  mentions remain ecosystem signals, not measured employee AI adoption.
+- **Indexing:** Add indexes for team/source lookup, collection history, raw
+  record traceability, and team metric time-series queries. At larger volumes,
+  reassess actual query plans; consider indexes for metric-name filters,
+  JSONB containment, partial active-source lookup, or time partitioning.
+- **Test approach:** PostgreSQL integration tests use a unique temporary schema
+  inside an explicitly named test database and drop only that schema. They
+  must not target a production database. No PostgreSQL server or running Docker
+  engine was available in the inspected environment, so those tests cannot be
+  executed here.
+- **Scope:** Collectors, metric-processing behavior, Google OIDC, authorization
+  enforcement, Streamlit UI, and AWS deployment are deferred.
+
+## 2026-12-19 — Full assignment Stage 1 planning (proposals pending)
+
+These were the initial proposals. The user-confirmed choices and any remaining
+open inputs are recorded in the later Stage 3 decision below.
+
+### Open questions and proposed assumptions
+
+| Topic | Proposed working assumption | Confirm before |
+|---|---|---|
+| Meaning of AI adoption | Treat provider data as engineering/ecosystem signals, never proof that an employee used AI. | Choosing metric names or presenting adoption claims |
+| Provider scope | Use GitHub REST API, PyPI Stats, and Hacker News Algolia as three distinct sources; record the exact endpoints, attribution, and rate limits during collector design. | Implementing collectors |
+| Collection and retention | Start with daily collection, retain raw responses for a documented short demo period, and make retries idempotent. Exact retention remains open. | Creating collection schedules or retention jobs |
+| Role boundaries | Admin is global; Manager belongs to one team and can manage/view that team's sources and activity; Member sees team aggregates and their own assigned/detail data only. | Implementing authorization |
+| Account provisioning | Use Google OIDC; do not grant roles from an email claim alone. Admin provisions or approves organization/team/role membership. | Implementing sign-in |
+| Scale and performance | Plan for 3,000 registered users, about 300 daily active users, and about 10 concurrent sessions; use these as stated assumptions, not measured capacity. | Load/performance claims |
+| Cloud and budget | Prefer the cloud account Prajna can access with the least setup and available credits; use one managed PostgreSQL service and one low-cost managed app/compute service. No provider/SKU is selected yet. | Provisioning or estimating concrete costs |
+| Live demo access | Use synthetic data and separate seeded demo roles; keep the deployed URL and test access available for 14 days if the chosen plan permits. | Publishing the app or credentials |
+| SQL migration approach | Keep the current plain SQL schema for the small assignment unless rollback/versioning requirements justify introducing Alembic. | Adding future schema changes |
+| External API/library behavior | Verify provider endpoints, limits/terms, Streamlit `st.login` support/version, cloud pricing, and security-scan actions against official documentation before implementation. | Pinning dependencies, deployment, or cost estimates |
+
+### Questions for the hiring contact
+
+1. Should the dashboard explicitly describe GitHub, PyPI, and Hacker News data
+   as ecosystem/engineering proxies rather than actual AI-tool adoption, and
+   are those three providers acceptable?
+2. What is the intended access policy: may any Google account sign in, or must
+   accounts be allowlisted/provisioned? Who assigns an account's organization,
+   team, and role?
+3. Should Managers be restricted to exactly one team, and should Members see
+   only their own detailed activity plus team-level aggregates?
+4. Is a specific cloud/provider or managed service required, and is there a
+   spend ceiling beyond available student/free credits for the 14-day demo?
+5. Are daily collection and synthetic-only demo records acceptable, or are
+   there required metrics, history/retention, or API-access expectations?
+
+### Proposed decision-log record for each confirmed choice
+
+- **Question / requirement:**
+- **Evidence or stakeholder answer:**
+- **Decision and date:**
+- **Alternatives considered:**
+- **Trade-off / reason this fits one-developer delivery:**
+- **Impact on scope, cost, privacy, and tests:**
+- **Status:** proposed / confirmed / superseded
+
+## 2026-12-19 — Stage 3: Confirmed scope and provider verification
+
+- **Confirmed by Prajna:** Each Manager owns exactly one team. Members may see
+  team aggregates and their own assigned items, but not another member's
+  detailed items.
+- **Confirmed by Prajna:** First Google login creates a pending user with no
+  data scope; an Admin assigns organization, team, and role before access.
+  The schema now stores a unique OIDC subject and allows only pending users to
+  have no role/scope.
+- **Confirmed by Prajna:** Collect once per day; use synthetic seed data.
+  Expire raw JSON payloads after 30 days.
+- **Retention trade-off:** Processed metrics have a foreign key to raw records.
+  To satisfy both 30-day payload retention and traceability, expiry clears the
+  JSON payload but keeps a metadata tombstone. The purge function is implemented;
+  a daily scheduler still needs to call it.
+- **Confirmed environment:** Windows PowerShell 5.1. Hours remaining, chosen
+  cloud, and credits/free-tier allowance remain unfilled placeholders. No cloud
+  decision or cost estimate is asserted here.
+- **GitHub verification:** The
+  [official REST API rate-limit documentation](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+  documents 60 requests/hour unauthenticated and generally 5,000/hour
+  authenticated. A live `GET https://api.github.com/repos/python/cpython`
+  returned HTTP 200 with `X-RateLimit-Limit: 60` and
+  `X-RateLimit-Remaining: 58` at verification time. The collector uses
+  `GET /repos/{owner}/{repo}`, optionally authenticated with `GITHUB_TOKEN`.
+- **PyPI Stats verification:** The
+  [PyPI Stats API documentation](https://pypistats.org/api/)
+  documents `/api/packages/<package>/recent`, daily-updated stats, 180-day
+  time-series retention, and IP-based rate limiting; it does not promise a
+  fixed numeric window. A live request for `requests` recent daily downloads
+  returned HTTP 200 and response headers advertised limit 60, remaining 53,
+  and a reset timestamp. This single response is an observation, not a
+  guaranteed quota. Collect at most once daily per package and honor 429.
+- **Hacker News Algolia verification:** A live
+  `GET https://hn.algolia.com/api/v1/search?query=python&tags=story&hitsPerPage=1`
+  and a live query using `numericFilters=created_at_i>=1700000000` both
+  returned HTTP 200. No numeric rate-limit header was present, and no numeric
+  quota was found in the
+  [Algolia HN Search repository](https://github.com/algolia/hn-search), which
+  GitHub marks archived on 2026-02-10. Do not interpret that as unlimited;
+  keep requests low-frequency and surface 429/retry metadata. The separate
+  official Firebase Hacker News API's rate-limit statement does not apply to
+  this Algolia endpoint.
+- **Implementation:** Added independent GET clients, input validation,
+  parameterized JSONB raw storage with retry idempotency, and a 30-day payload
+  expiry operation. No automatic retries or scheduler are included; callers
+  must record failure and honor provider backoff rather than retry blindly.
+- **Tests:** A disposable local PostgreSQL 17 container and isolated Python
+  runner applied the schema and seed scripts. The first run exposed a broken
+  SQL test-script splitter and PostgreSQL's reserved `current_user` identifier;
+  both were fixed. The final PostgreSQL-backed run passed all 18 tests; the
+  local Windows Python run passed all non-PostgreSQL tests and skipped only
+  PostgreSQL integration tests when no `TEST_DATABASE_URL` was set.

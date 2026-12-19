@@ -1,0 +1,188 @@
+# AI working log
+
+## 2026-12-19 — Workspace inspection and initialization
+
+- Verified the working directory is `C:\Users\Prajna Shetty\team-data-hub`.
+- Confirmed Git is already initialized; no commits or tracked project files
+  existed at inspection time.
+- Found the requested starter files present but empty; populated them with
+  project setup notes and safe defaults.
+- Checked local tool availability and versions; GitHub CLI was not found.
+- Installed no software, added no application implementation, and created no
+  cloud resources.
+
+## 2026-12-19 — Stage 1 re-check
+
+- Re-verified the current directory is `C:\Users\Prajna Shetty\team-data-hub`
+  and confirmed Git is initialized there.
+- Re-checked Python 3.12.10, pip 26.2.2, Git 2.56.0.windows.4, Docker 29.8.0,
+  and AWS CLI 2.39.3. GitHub CLI is not installed or available on PATH.
+- **Reported initial error:** PowerShell encountered a permission error when
+  commands were run from `C:\Windows\System32`.
+- **Correction:** Change the working directory to the project root before
+  running project and Git commands. The current directory was verified as the
+  project root before running this stage's checks.
+- Confirmed the setup files and ignore rules are present. No dependencies or
+  cloud resources were added, and application implementation remains deferred.
+
+## 2026-12-19 — Stage 2: Schema and architecture
+
+- Preserved the Stage 1 report of the initial PowerShell permission error from
+  `C:\Windows\System32` and its correction: switch to the project directory
+  before running project commands. This history was supplied by the user; it
+  was not reproduced during Stage 2.
+- Re-checked Python 3.12.10, pip 26.2.2, Git 2.56.0.windows.4, Docker CLI
+  29.8.0, and AWS CLI 2.39.3. GitHub CLI is not on PATH.
+- Confirmed pytest 9.2.0 is installed. SQLAlchemy, Psycopg, Streamlit, and
+  PostgreSQL command-line/server tools were not found in the inspected Python
+  environment/PATH.
+- Docker CLI was present, but `docker info` could not connect to the Docker
+  Desktop Linux engine pipe. No PostgreSQL server was detected.
+- Added SQLAlchemy Core engine configuration, PostgreSQL tables and constraints,
+  fictional and explicitly synthetic fixtures, query examples, database tests,
+  requirements, and architecture/setup documentation.
+- Integration tests are guarded by `TEST_DATABASE_URL`, require a separate
+  `test` database-name component, and use a temporary schema that the fixture
+  removes. PostgreSQL tests have not been run because no test server is
+  available.
+- The previous `pip show` command reported the expected missing Stage 2
+  packages; the Docker daemon check also failed because its engine was not
+  running. Git history lookup reported no commits, consistent with the
+  repository's initial state. No privileged installation, cloud resource, or
+  application feature implementation was performed.
+- Created an ignored `.venv` with Python 3.12 and installed the declared
+  SQLAlchemy, Psycopg, and pytest dependencies. This did not modify the global
+  Python installation or Windows system directories.
+- The first pytest collection failed because Windows Application Control
+  blocked SQLAlchemy's compiled Cython DLL. Rebuilt SQLAlchemy from source with
+  `DISABLE_SQLALCHEMY_CEXT=1`; imports then worked using its pure-Python
+  implementation.
+- A subsequent engine unit test initially failed because it expected the
+  wrong SQLAlchemy representation for the SQLite in-memory URL. Corrected the
+  assertion to `:memory:`. This test checks URL-based engine configuration
+  only; it is not used as a PostgreSQL integration substitute.
+- Psycopg's bundled binary extension was also blocked by Application Control,
+  and system `libpq` was not present. Removed the binary extra from
+  `requirements.txt` and uninstalled the blocked wheel. Actual PostgreSQL
+  connections remain unavailable until PostgreSQL client/server libraries are
+  installed or otherwise made available.
+- Final verified tests: `python -m pytest -q` reported 2 passed and 5 skipped.
+  The five skipped tests are PostgreSQL integration checks because
+  `TEST_DATABASE_URL` and a PostgreSQL server are unavailable.
+- Final verified checks: `python -m compileall -q app tests` passed;
+  `python -m pip check` reported no broken requirements; `git diff --check`
+  passed. Git showed no staged files. Secret ignore checks passed for `.env`,
+  `.env.local`, `.venv`, and Streamlit secrets, and no secret-like files were
+  found outside `.git` and `.venv`.
+
+## 2026-12-19 — Full assignment Stage 1 planning
+
+- Kept this turn to assumptions, stakeholder questions, and a proposed
+  permission model. Existing Stage 2 schema and implementation were not
+  changed.
+- The new prompt leaves available hours, cloud/services, and student/free
+  credits as placeholders. Earlier workspace context identifies Windows
+  PowerShell 5.1; confirm if the development OS has changed.
+- Added proposed (unconfirmed) assumptions and a reusable decision-record
+  skeleton to `docs/decision-log.md`; no cloud provider, retention period,
+  endpoint, pricing, or identity-provisioning policy was invented as settled.
+- AI output to verify before implementation: official provider API endpoints,
+  terms/rate limits; the pinned Streamlit version's `st.login` support; actual
+  cloud free-tier/credit eligibility and 14-day costs; and the hiring contact's
+  interpretation of adoption proxies and role boundaries. These were not
+  independently verified during this planning-only stage.
+
+## 2026-12-19 — Stage 3: Provider verification, schema review, collectors
+
+- Applied Prajna's confirmed decisions: Managers own one team; Members see team
+  aggregates plus only their own detailed items; first Google login is pending
+  without scope until Admin assignment; collection is daily; raw JSON payloads
+  expire after 30 days; seed data is synthetic. Hours and cloud/credits remain
+  placeholders. Environment confirmed as Windows PowerShell 5.1.
+- Verified GitHub's repository endpoint and rate-limit policy from the
+  [official REST API rate-limit documentation](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+  One live unauthenticated repository GET returned HTTP 200 and rate headers
+  limit=60, remaining=58. Documentation says 60/hour unauthenticated and
+  generally 5,000/hour authenticated.
+- Verified PyPI Stats endpoint and policy from
+  [its API documentation](https://pypistats.org/api/): recent downloads
+  endpoint, daily updates, 180-day series, and IP-based limiting without a
+  documented fixed numeric window. One live package request returned HTTP 200
+  and headers advertising limit=60, remaining=53 with a reset timestamp.
+- Verified a live HN Algolia `/api/v1/search` query returned HTTP 200. Its
+  response had no numeric rate-limit header; the
+  [Algolia HN Search repository](https://github.com/algolia/hn-search) was
+  archived by GitHub on 2026-02-10 and provides no numeric quota. The unrelated
+  Firebase HN API's rate-limit statement was not applied to Algolia.
+- Separately exercised the HN Algolia `numericFilters=created_at_i>=...` query
+  used by the collector: HTTP 200, one hit returned, and the API reported 672
+  matches for the broad test query. This verifies accepted filter syntax, not
+  a guaranteed complete count or published quota.
+- Added provider request clients using Python's standard library, optional
+  GitHub token via `GITHUB_TOKEN`, input validation, explicit HTTP/JSON errors,
+  and extraction of `Retry-After`/rate-reset metadata. No automatic retries
+  were added; daily scheduling and failure handling remain for the later
+  orchestration/deployment work.
+- Updated the schema for OIDC subject, active/pending state, and zero scope for
+  pending users. Updated member-detail queries to exclude team-shared and
+  other-member item details. Added raw-payload expiration with a metadata
+  tombstone to preserve metric foreign-key traceability; the expiration
+  function exists but still needs a daily scheduler.
+- Docker became available, so schema and seed scripts were run in a disposable
+  PostgreSQL 17 container with an isolated Python runner. The first runner
+  setup missed creating `/workspace`; this was corrected before the next run.
+- The first PostgreSQL run found a test SQL splitter incorrectly splitting a
+  semicolon inside a quoted JSON string; added quote-aware splitting and a
+  focused regression test. The next run exposed PostgreSQL's reserved
+  `current_user` identifier used as a query alias; changed it to `member_user`.
+  The disposable containers were stopped and removed after each run.
+- The first PostgreSQL run after the SQL-splitter fix passed 16 tests and
+  failed the member-scope test because `current_user` is reserved by
+  PostgreSQL. Renamed that alias in the test and example query.
+- Final PostgreSQL-backed run: 18 passed against a disposable PostgreSQL 17
+  database. This included schema/seed execution, pending-user scope, member
+  visibility, raw storage idempotency, payload expiry with metric traceability,
+  uniqueness, and cross-organization/team constraint checks. The test runner
+  and database containers were stopped and removed.
+- Final local Windows run without `TEST_DATABASE_URL`: 10 passed and 8
+  PostgreSQL integration tests skipped. This is expected because the Windows
+  host does not have PostgreSQL/libpq installed. `compileall` and `pip check`
+  passed.
+- AI output to double-check: PyPI's live limit header was a single observation
+  and does not establish a stable time window; HN Algolia has no verified
+  numeric quota and is archived; recheck provider limits before deployment.
+  The 30-day policy expires raw JSON payloads while retaining metadata
+  tombstones, not deleting every raw_data row.
+
+## 2026-12-19 — GitHub publication workflow setup
+
+- Confirmed the workspace is `C:\Users\Prajna Shetty\team-data-hub`, on
+  `main`, with no local commits and no existing remote before setup.
+- Confirmed `https://github.com/shettypp/Progress_assignment.git` is public,
+  has no branches or commits, and reports `main` as its default branch.
+- Added that repository as `origin`, renamed the empty local branch to `main`,
+  and confirmed the remote still has no refs.
+- Git author identity was present, but its configured email was personal.
+  Prajna chose the GitHub ID-based no-reply email for this public repository.
+  Applied `user.name` and `user.email` locally in `.git/config`; global Git
+  identity was not changed.
+- Verified Git Credential Manager 2.9.1 is configured as the credential
+  helper and its command is available for browser sign-in if a push requires
+  authentication.
+- Scanned publication-bound files for private-key blocks, provider-token
+  formats, credential assignments, and email addresses. No credential pattern
+  was found; email matches are synthetic `example.test` fixtures. No
+  environment files, secret files, database dumps, or temporary test files
+  are candidates for publication.
+- Added `AGENTS.md` with the requested future-stage review/test/scan/commit/
+  push rules and expanded `.gitignore` for temporary test output, database
+  artifacts, nested Streamlit secrets, and Python caches.
+- A parallel `git check-ignore` call emitted one transient `.git/config`
+  access warning while branch/remote configuration was running; rerunning the
+  Git checks sequentially succeeded. No changes were lost.
+- Created the database/raw-storage commit
+  `13386cbf5a7a12841445cd50883c361802e9713b` and provider-collector commit
+  `9d91d3f76268fbac86937c0bb7f80253fa47fef`, both authored with the approved
+  no-reply address. They are local and not yet pushed while documentation and
+  the future-workflow instructions are finalized.
+- Final documentation/configuration commit and push verification are pending.

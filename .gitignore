@@ -1,0 +1,64 @@
+# Environment configuration and local secrets
+.env
+.env.*
+!.env.example
+.aws/
+**/.aws/
+credentials
+credentials.*
+secrets/
+**/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Streamlit secrets
+.streamlit/secrets.toml
+.streamlit/secrets.*
+**/.streamlit/secrets.toml
+**/.streamlit/secrets.*
+
+# Python environments and generated files
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+test-results/
+test-output/
+test-output.*
+*.tmp
+*.temp
+
+# Local database files and dumps (SQL schema/migration source stays trackable)
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.pgdump
+*.backup
+*.bak
+*.sql.gz
+*.dump.sql
+*_dump.sql
+*_backup.sql
+database-dump.sql
+backup.sql
+db_dumps/
+database-dumps/
+
+# Local output
+*.log
+
+# Operating system files
+Thumbs.db
+.DS_Store
