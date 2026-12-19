@@ -185,4 +185,22 @@
   `9d91d3f76268fbac86937c0bb7f80253fa47fef`, both authored with the approved
   no-reply address. They are local and not yet pushed while documentation and
   the future-workflow instructions are finalized.
-- Final documentation/configuration commit and push verification are pending.
+
+## 2026-12-19 — Initial GitHub publication verified
+
+- Created three non-backdated commits on `main` with the user-approved
+  repository-local no-reply author identity:
+  - `13386cbf5a7a12841445cd50883c361802e9713b` —
+    `feat: establish PostgreSQL schema and raw storage`
+  - `9d91d3f76268fbac86937c0bb7f80253fa47fef4` —
+    `feat: add provider collectors and tests`
+  - `8abbd4cf809916d3b8503755bbcad321fbe9ca54` —
+    `docs: document project decisions and GitHub workflow`
+- `git push -u origin main` succeeded without force. `git fetch origin`,
+  `git rev-parse origin/main`, and `git ls-remote --heads origin` confirmed
+  the remote `main` tip matched the local documentation commit above. The
+  remote history contains those three commits in order.
+- Git Credential Manager was configured and available; the push completed
+  without requesting credentials in chat.
+- This entry records the three commits and their verified push. A small
+  follow-up documentation commit containing this record is being prepared.
