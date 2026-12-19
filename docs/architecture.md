@@ -3,9 +3,10 @@
 ## System overview
 
 The project is a modular monolith: one Python application with clear,
-independently testable boundaries. Provider request clients and raw storage
-exist; metric processing, authentication, authorization, presentation, and
-deployment behavior remain for later stages.
+independently testable boundaries. Provider request clients, raw storage,
+provider-specific processing, collection orchestration, and retention cleanup
+are implemented. Authentication, authorization, presentation, scheduling, and
+deployment remain for later stages.
 
 ```mermaid
 flowchart LR
@@ -14,17 +15,21 @@ flowchart LR
     HN[Hacker News Algolia API]
 
     subgraph App[Team Data Hub modular monolith]
-        Collectors[Collectors]
+        Collectors[Provider collectors]
         Raw[(Raw response storage)]
-        Processing[Metric processing]
+        Processing[Provider metric processing]
+        Orchestrator[Six-hour collection job]
         Metrics[(Processed metrics)]
+        Retention[Daily retention command]
         Auth[Google OIDC and authorization]
         UI[Streamlit presentation]
         DBConfig[SQLAlchemy Core database access]
 
+        Orchestrator --> Collectors
         Collectors --> Raw
         Raw --> Processing
         Processing --> Metrics
+        Retention --> Raw
         UI --> Auth
         Auth --> DBConfig
         Collectors --> DBConfig
@@ -75,18 +80,63 @@ is represented by null organization/team columns; application authorization
 will still need to enforce what each role can read and change.
 
 Metric retry idempotency is enforced by uniqueness on
-`(source_id, metric_name, observed_at)`. A later collector/processor can use
-PostgreSQL `INSERT ... ON CONFLICT` to avoid duplicate observations on retries.
-Each raw response remains tied to its collection attempt for traceability.
-Raw inserts are idempotent on collection run, source, and provider record key.
-`app/storage.py` exposes an expiry operation; a later daily scheduler must call
-it to enforce the configured retention policy.
+`(source_id, metric_name, observed_at)` and `INSERT ... ON CONFLICT DO NOTHING`.
+Collection assigns observations to a UTC six-hour slot. A retry in the same
+slot creates a new run attempt but reuses the observation timestamp, so an
+already persisted metric is not duplicated or overwritten. A later slot is a
+new observation. Each raw response remains tied to its collection attempt for
+traceability.
+
+The collection job creates one `collection_runs` row per enabled source. Raw
+JSON is committed before transformations begin. Metrics for a source are
+written in one transaction, so a failed batch rolls back completely while the
+raw response remains available for diagnosis or reprocessing. Each source is
+isolated: a provider or validation failure is recorded and does not stop other
+sources. The daily `app.retention` command calls the existing expiration
+operation, clearing payload JSON while preserving metadata tombstones and
+processed-metric foreign keys. A forced process exit or database outage during
+finalization can leave a run marked `running`; a stale-run reconciler is not
+implemented yet.
+
+Transient connection errors and selected HTTP responses (408, 429, 500, 502,
+503, and 504) receive at most three attempts. A provider `Retry-After` or rate
+reset is honored when it is within a 60-second in-process wait budget; longer
+delays are deferred to a later scheduled run, never retried early. Permanent
+client errors are not retried. Requests time out after 15 seconds. The
+deployed scheduler is not implemented; deployment should invoke collection
+every six hours and retention cleanup daily.
+
+Provider transformations validate required counts as nonnegative integers;
+booleans, nulls, missing fields, and malformed structures are rejected rather
+than silently converted to zero. A missing/null GitHub `pushed_at` is allowed
+because it is optional metadata; when present it must be timezone-aware and is
+stored in metric dimensions. PyPI's `recent` response normally contains all
+three rolling windows; each count is required. HN `hits` is required, while
+`nbHits` is optional metadata and is omitted when absent/null; totals are based
+only on retrieved hits. For an empty but valid hit list, zero is a measured
+sample result, not a fallback for unknown data.
 
 Members may view team aggregates, but source-level details are restricted to
 sources assigned to that member. The database enforces source-to-user team
 consistency; application queries and authorization must also enforce the
 active-user and member-scope rules. Admin and Manager policies are likewise
 enforced by the future authorization layer, not by sign-in alone.
+
+Processed metric names are explicit ecosystem/engineering signals:
+
+- GitHub: repository stars, forks, and `open_issues_count`. GitHub's open
+  issue count may include pull requests. A valid `pushed_at` timestamp is kept
+  in JSONB metric dimensions because the numeric metric column cannot hold a
+  timestamp.
+- PyPI Stats: downloads in the last day, week, and month. These are aggregate
+  package downloads, not attributed to a team member or AI usage.
+- HN Algolia: number of retrieved stories and summed points/comments across
+  those retrieved hits. These are a bounded sample; `nbHits` is only retained
+  as reported metadata because Algolia may mark the count as non-exhaustive.
+
+Metric rows represent snapshots. Consumers should select the latest observation
+per source and metric before aggregating current team totals; summing every
+historical snapshot would double-count repeated observations.
 
 `sql/002_seed.sql` contains two fictional organizations, three teams, users
 covering all roles and scopes, the three providers, sample repositories,
@@ -102,11 +152,14 @@ timestamps. SQLAlchemy Core keeps SQL explicit and parameterized; migrations
 are plain SQL so the relational model is reviewable without an ORM migration
 framework.
 
-Initial planning assumptions (not measured capacity targets): fewer than 10
-organizations, 100 teams, and 1,000 users; daily collection; and up to roughly
-100,000 processed observations per year. A single PostgreSQL database is
-sufficient for this take-home and a small initial deployment. Revisit these
-assumptions using measured collection volume and query plans before scaling.
+Planning assumptions (not measured capacity targets): 3,000 registered users,
+about 300 daily active users, and about 10 concurrent sessions; fewer than 10
+organizations and 100 teams; and about 20 actively tracked sources. Four
+six-hour snapshots per source, with three metrics per source, produce about
+88,000 processed metric rows per year. PyPI values may repeat between its daily
+updates. A single PostgreSQL database is sufficient for this take-home and a
+small initial deployment. Revisit the source-count estimate using measured
+collection volume and query plans before scaling.
 
 ## Indexing
 
@@ -130,13 +183,15 @@ included without a measured query need.
 ## Maintainability and later stages
 
 This layout keeps boundaries visible without introducing microservices or
-frameworks that one developer must operate. Each future component can be tested
-independently while sharing one database and deployment unit. Plain SQL schema
-and seed files make database changes straightforward to discuss in an
-interview.
+frameworks that one developer must operate. Collectors and processors are
+independently callable and use standard-library HTTP/logging plus explicit
+SQLAlchemy Core persistence. Plain SQL schema and seed files make database
+changes straightforward to discuss in an interview. No schema migration was
+needed for Stage 4 because numeric values, JSONB dimensions, traceability, and
+the metric retry constraint already support the outputs.
 
-`app/db.py` only creates an engine from `DATABASE_URL`; credentials are not
-hardcoded. Provider request clients and raw storage are implemented, but no
-daily scheduler or metric-processing logic exists yet. Google OIDC, role
-enforcement, Streamlit screens, GitHub Actions, and AWS infrastructure remain
-deferred.
+`app/db.py` reads `DATABASE_URL`; credentials are not hardcoded. The commands
+emit JSON summaries/log events suitable for collection by a future CloudWatch
+log driver, but there is no CloudWatch integration or scheduler yet. Google
+OIDC, role enforcement, Streamlit screens, GitHub Actions, and AWS
+infrastructure remain deferred.

@@ -150,3 +150,49 @@ open inputs are recorded in the later Stage 3 decision below.
   both were fixed. The final PostgreSQL-backed run passed all 18 tests; the
   local Windows Python run passed all non-PostgreSQL tests and skipped only
   PostgreSQL integration tests when no `TEST_DATABASE_URL` was set.
+
+## 2026-12-19 — Stage 4: Processing and collection orchestration
+
+- **Cadence update:** This six-hour requested schedule supersedes the earlier
+  daily collection cadence recorded for Stage 3. PyPI still updates its
+  aggregate counts once per day.
+- **Provider evidence:** Read the live GitHub repository JSON, PyPI Stats
+  `recent` response, HN Algolia story-search response, and PyPI's published API
+  documentation. GitHub has numeric `stargazers_count`, `forks_count`,
+  `open_issues_count`, and ISO `pushed_at`; the issue count can include pull
+  requests. PyPI's unfiltered `recent` endpoint returns `last_day`, `last_week`,
+  and `last_month` in one response. HN returns a bounded `hits` list containing
+  `points` and `num_comments`; `nbHits` can be non-exhaustive.
+- **Decision:** Preserve each complete provider response as JSONB before
+  transformation. Run one transaction per source for all its metric writes;
+  a failed transformation leaves raw evidence but no partial metric batch.
+- **Decision:** Reuse the schema's numeric `metric_value`, JSONB `dimensions`,
+  raw-data foreign key, and unique `(source_id, metric_name, observed_at)`
+  constraint. No migration is required. GitHub `pushed_at` is validated and
+  kept in dimensions because the metric value is numeric.
+- **Decision:** Give each source a UTC six-hour observation slot. Attempts in
+  the same slot get distinct collection-run attempts but the same metric
+  observation timestamp. `ON CONFLICT DO NOTHING` makes retry writes
+  idempotent and preserves the first metric and raw link; a later slot is a
+  genuinely new observation.
+- **Decision:** Retry connection failures and HTTP 408/429/500/502/503/504 at
+  most three times. Honor `Retry-After` or rate-reset metadata up to a
+  60-second in-process wait budget; defer longer waits to a later job rather
+  than violate provider backoff. Do not retry permanent client errors.
+- **Decision:** Use Python modules (`python -m app.collect` and
+  `python -m app.retention`) and standard logging/JSON output. A scheduler
+  should invoke collection every six hours and retention once daily, but
+  managed scheduling is deferred to cloud deployment.
+- **Rejected alternatives:** Three separate PyPI period requests (the
+  unfiltered documented response supplies all three windows), adding Celery or
+  a queue (unnecessary for a single small scheduled job), changing the schema
+  to store timestamps in numeric metrics, and overwriting a conflicting metric
+  during retries.
+- **Known weaknesses:** PyPI updates daily, so six-hour collection can save
+  identical values in separate time slots and current dashboards must select
+  the latest observation. HN only aggregates retrieved hits and may be
+  incomplete; missing per-hit counts fail processing rather than being
+  invented. A provider outage can leave old metrics as the latest visible
+  values unless the presentation layer marks staleness. A forced exit or
+  database failure during run finalization can leave a run in `running`;
+  there is no stale-run cleanup yet.

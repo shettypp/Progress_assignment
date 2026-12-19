@@ -7,7 +7,11 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from app.collectors import github, hacker_news, http, pypi
-from app.collectors.http import ProviderHTTPError, ProviderResponseError
+from app.collectors.http import (
+    ProviderHTTPError,
+    ProviderResponseError,
+    ProviderTimeoutError,
+)
 
 
 class FakeResponse(BytesIO):
@@ -59,8 +63,24 @@ def test_pypi_package_name_is_encoded_and_recent_daily_endpoint_used(
 
     assert result["data"]["last_day"] == 12
     assert captured["url"] == (
-        "https://pypistats.org/api/packages/my%20package/recent?period=day"
+        "https://pypistats.org/api/packages/my%20package/recent"
     )
+
+
+def test_pypi_can_request_one_explicit_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        return FakeResponse(b'{"package":"requests","data":{"last_week":12}}')
+
+    monkeypatch.setattr(http, "urlopen", fake_urlopen)
+
+    pypi.fetch_recent_downloads("requests", period="week")
+
+    assert captured["url"].endswith("/requests/recent?period=week")
 
 
 def test_hacker_news_query_is_bounded_and_encodes_filters(
@@ -108,6 +128,18 @@ def test_provider_rate_limit_error_preserves_retry_headers(
     assert raised.value.status_code == 429
     assert raised.value.retry_after == "30"
     assert raised.value.rate_limit_reset == "1797665188"
+
+
+def test_provider_timeout_is_reported_as_a_connection_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def timeout_urlopen(request, timeout):
+        raise TimeoutError("test timeout")
+
+    monkeypatch.setattr(http, "urlopen", timeout_urlopen)
+
+    with pytest.raises(ProviderTimeoutError):
+        http.get_json("https://example.test/data", timeout=0.01)
 
 
 @pytest.mark.parametrize(

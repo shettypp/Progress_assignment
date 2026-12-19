@@ -204,3 +204,48 @@
   without requesting credentials in chat.
 - This entry records the three commits and their verified push. A small
   follow-up documentation commit containing this record is being prepared.
+
+## 2026-12-19 — Stage 4: Processing and collection
+
+- Read `AGENTS.md`, the Stage 2 schema, all collector/storage code, current
+  tests, and the architecture/decision/AI logs before implementation.
+- Inspected public provider payloads and the PyPI API docs: GitHub repository
+  JSON has `stargazers_count`, `forks_count`, `open_issues_count`, and
+  `pushed_at`; PyPI's unfiltered `recent` response has the three requested
+  rolling-window counts; Algolia story hits include `points` and
+  `num_comments`, and `nbHits` may be non-exhaustive. No private API data or
+  credentials were used.
+- Added pure provider transformations with strict integer, null, negative,
+  timestamp, object, and missing-field checks. Optional fields are explicitly
+  limited to GitHub `pushed_at` and Algolia `nbHits`; null `nbHits` is omitted,
+  not converted to zero. Empty HN hit lists produce valid zero-valued sample
+  observations. GitHub open issues may include pull requests; HN sums are
+  explicitly limited to retrieved hits.
+- Added six-hour per-source collection runs, raw-before-processing persistence,
+  source-atomic metric transactions, stable observation timestamps for
+  same-slot retries, safe JSON log events, bounded retries, and executable
+  collection/retention commands. No schema migration or dependency-manifest
+  change was needed.
+- The first disposable Linux PostgreSQL suite attempt ended with 56 passed and
+  11 setup errors because the project's intentional Psycopg pure-Python
+  dependency had no `libpq` in the runner. Corrected the test environment by
+  installing `psycopg[binary]` only in the throwaway Linux runner; no binary
+  dependency was added to the Windows project. The final PostgreSQL 17 run
+  passed **82 tests**.
+- Final Windows-host run passed **70 tests** and skipped **12 PostgreSQL
+  integration tests** because `TEST_DATABASE_URL` was unset. Python
+  compilation, `pip check`, and `git diff --check` all passed.
+- Secret-pattern scan found no private keys, provider tokens, or cloud-key
+  patterns. The sole email-pattern match was the existing fictional
+  `invalid@example.test` test fixture. Ignore checks confirmed `.env`, `.venv`,
+  and Python caches are excluded. Both disposable containers and their
+  temporary Docker network were removed.
+- Remaining verified weaknesses: PyPI refreshes once daily, so six-hour
+  observations can repeat; Algolia retrieved-hit sums are not complete totals;
+  a provider outage can leave old values as the latest observation. The
+  scheduler, stale-data presentation, stale-run reconciliation, Google sign-in,
+  authorization, UI, CI/CD, and AWS deployment are still deferred.
+- AI output to double-check before later presentation work: choose a staleness
+  threshold suitable for provider outages, avoid summing historical snapshots
+  as though they were distinct events, and keep the distinction between
+  ecosystem signals and actual employee AI adoption visible.

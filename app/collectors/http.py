@@ -26,6 +26,10 @@ class ProviderConnectionError(RuntimeError):
     """A request could not connect to its provider."""
 
 
+class ProviderTimeoutError(ProviderConnectionError):
+    """A provider request exceeded its configured timeout."""
+
+
 class ProviderResponseError(RuntimeError):
     """A provider response was not a JSON object."""
 
@@ -51,7 +55,11 @@ def get_json(
             rate_limit_reset=response_headers.get("X-RateLimit-Reset")
             or response_headers.get("RateLimit-Reset"),
         ) from None
-    except (TimeoutError, URLError) as error:
+    except TimeoutError as error:
+        raise ProviderTimeoutError("Provider request timed out.") from error
+    except URLError as error:
+        if isinstance(error.reason, TimeoutError):
+            raise ProviderTimeoutError("Provider request timed out.") from error
         raise ProviderConnectionError("Could not reach the data provider.") from error
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise ProviderResponseError("Provider returned invalid JSON.") from error

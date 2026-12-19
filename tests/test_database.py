@@ -12,7 +12,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import IntegrityError
 
+from app import collect
+from app.collectors.http import ProviderHTTPError
 from app.db import create_database_engine
+from app.processing.common import ProcessedMetric
+from app.storage import store_processed_metrics
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -368,3 +372,216 @@ def test_raw_payload_expiry_preserves_traceability(postgres_database) -> None:
 
     assert payloads == 0
     assert traced_metrics == 2
+
+
+def test_processed_metric_retry_does_not_duplicate_or_overwrite(
+    postgres_database,
+) -> None:
+    observed_at = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    with postgres_database.begin() as connection:
+        first_inserted = store_processed_metrics(
+            connection,
+            organization_id="northstar",
+            team_id="northstar-platform",
+            source_id="source-north-repo-ava",
+            raw_data_id="raw-demo-github-ava",
+            metrics=[ProcessedMetric("retry_test_metric", 10, "count")],
+            observed_at=observed_at,
+        )
+        retry_inserted = store_processed_metrics(
+            connection,
+            organization_id="northstar",
+            team_id="northstar-platform",
+            source_id="source-north-repo-ava",
+            raw_data_id="raw-demo-github-ava",
+            metrics=[ProcessedMetric("retry_test_metric", 99, "count")],
+            observed_at=observed_at,
+        )
+        saved = connection.execute(
+            text(
+                """
+                SELECT metric_value, raw_data_id
+                FROM processed_metrics
+                WHERE source_id = 'source-north-repo-ava'
+                  AND metric_name = 'retry_test_metric'
+                  AND observed_at = :observed_at
+                """
+            ),
+            {"observed_at": observed_at},
+        ).one()
+
+    assert first_inserted == 1
+    assert retry_inserted == 0
+    assert tuple(saved) == (10, "raw-demo-github-ava")
+
+
+def test_processed_metric_batch_rolls_back_on_invalid_write(
+    postgres_database,
+) -> None:
+    observed_at = datetime(2026, 12, 19, 13, 0, tzinfo=timezone.utc)
+    with pytest.raises(IntegrityError):
+        with postgres_database.begin() as connection:
+            store_processed_metrics(
+                connection,
+                organization_id="northstar",
+                team_id="northstar-platform",
+                source_id="source-north-repo-ava",
+                raw_data_id="raw-demo-github-ava",
+                metrics=[
+                    ProcessedMetric("transaction_first_metric", 1, "count"),
+                    ProcessedMetric("", 2, "count"),
+                ],
+                observed_at=observed_at,
+            )
+
+    with postgres_database.connect() as connection:
+        count = connection.execute(
+            text(
+                "SELECT count(*) FROM processed_metrics "
+                "WHERE metric_name = 'transaction_first_metric'"
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+def test_pipeline_preserves_raw_on_processing_failure_and_continues(
+    postgres_database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schedule_time = datetime(2026, 12, 20, 13, 15, tzinfo=timezone.utc)
+    failing_external_id = "northstar-labs/platform-api"
+    github_response = {
+        "stargazers_count": 12,
+        "forks_count": 3,
+        "open_issues_count": 2,
+        "pushed_at": "2026-12-20T12:00:00Z",
+    }
+
+    def fake_github_fetch(external_id: str) -> dict:
+        if external_id == failing_external_id:
+            return {
+                "stargazers_count": 12,
+                "forks_count": 3,
+                "pushed_at": "2026-12-20T12:00:00Z",
+            }
+        return github_response
+
+    def fake_pypi_fetch(package: str, period: str | None = None) -> dict:
+        return {
+            "package": package,
+            "type": "recent_downloads",
+            "data": {"last_day": 10, "last_week": 70, "last_month": 300},
+        }
+
+    monkeypatch.setattr(collect.github, "fetch_repository", fake_github_fetch)
+    monkeypatch.setattr(collect.pypi, "fetch_recent_downloads", fake_pypi_fetch)
+    monkeypatch.setattr(
+        collect.hacker_news,
+        "search_stories",
+        lambda query: {"hits": [], "nbHits": 0},
+    )
+
+    first_run = collect.run_collection(postgres_database, scheduled_at=schedule_time)
+
+    assert first_run["failed"] == 1
+    assert first_run["succeeded"] == 6
+    assert first_run["records_collected"] == 7
+    assert first_run["metrics_written"] == 18
+    failed_source = next(
+        source
+        for source in first_run["sources"]
+        if source["source_id"] == "source-north-repo-ava"
+    )
+    assert failed_source["error_category"] == "validation"
+
+    with postgres_database.connect() as connection:
+        failed_raw = connection.execute(
+            text(
+                """
+                SELECT raw.id, raw.payload
+                FROM raw_data AS raw
+                WHERE raw.collection_run_id = :run_id
+                  AND raw.source_id = 'source-north-repo-ava'
+                """
+            ),
+            {"run_id": failed_source["run_id"]},
+        ).one()
+        failed_metric_count = connection.execute(
+            text(
+                "SELECT count(*) FROM processed_metrics WHERE raw_data_id = :raw_id"
+            ),
+            {"raw_id": failed_raw.id},
+        ).scalar_one()
+    assert failed_raw.payload["forks_count"] == 3
+    assert failed_metric_count == 0
+
+    monkeypatch.setattr(
+        collect.github, "fetch_repository", lambda external_id: github_response
+    )
+    retry_run = collect.run_collection(postgres_database, scheduled_at=schedule_time)
+    assert retry_run["failed"] == 0
+    assert retry_run["metrics_written"] == 3
+
+    with postgres_database.connect() as connection:
+        slot_metric_count = connection.execute(
+            text(
+                """
+                SELECT count(*)
+                FROM processed_metrics AS metric
+                JOIN raw_data AS raw
+                  ON raw.id = metric.raw_data_id
+                 AND raw.organization_id = metric.organization_id
+                 AND raw.team_id = metric.team_id
+                 AND raw.source_id = metric.source_id
+                WHERE metric.observed_at = :observed_at
+                """
+            ),
+            {"observed_at": datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)},
+        ).scalar_one()
+    assert slot_metric_count == 21
+
+
+def test_pipeline_continues_after_permanent_provider_http_failure(
+    postgres_database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schedule_time = datetime(2026, 12, 20, 19, 0, tzinfo=timezone.utc)
+    failing_external_id = "northstar-labs/platform-api"
+
+    def fake_github_fetch(external_id: str) -> dict:
+        if external_id == failing_external_id:
+            raise ProviderHTTPError(404)
+        return {
+            "stargazers_count": 12,
+            "forks_count": 3,
+            "open_issues_count": 2,
+            "pushed_at": "2026-12-20T12:00:00Z",
+        }
+
+    monkeypatch.setattr(collect.github, "fetch_repository", fake_github_fetch)
+    monkeypatch.setattr(
+        collect.pypi,
+        "fetch_recent_downloads",
+        lambda package: {
+            "package": package,
+            "data": {"last_day": 10, "last_week": 70, "last_month": 300},
+        },
+    )
+    monkeypatch.setattr(
+        collect.hacker_news,
+        "search_stories",
+        lambda query: {"hits": [], "nbHits": 0},
+    )
+
+    summary = collect.run_collection(postgres_database, scheduled_at=schedule_time)
+
+    assert summary["failed"] == 1
+    assert summary["succeeded"] == 6
+    failed_source = next(
+        source
+        for source in summary["sources"]
+        if source["source_id"] == "source-north-repo-ava"
+    )
+    assert failed_source["error_category"] == "http_404"
+    assert failed_source["records_collected"] == 0
+    assert summary["metrics_written"] == 18

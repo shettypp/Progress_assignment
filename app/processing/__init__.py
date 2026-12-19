@@ -1,1 +1,1 @@
-"""Metric processing components (implemented in a later stage)."""
+"""Provider-specific transformations from raw payloads to metric values."""

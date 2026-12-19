@@ -16,8 +16,10 @@ employee AI adoption.
 - **Stage 3:** GitHub, PyPI Stats, and Hacker News Algolia request clients,
   parameterized raw JSON storage, retry idempotency, and 30-day payload expiry
   added with tests.
-- **Not implemented yet:** Daily scheduler, metric processing, Google OIDC,
-  authorization enforcement, Streamlit interface, CI/CD, and AWS deployment.
+- **Stage 4:** Provider metric processing, idempotent persistence, collection
+  orchestration, bounded transient retries, and retention command added.
+- **Not implemented yet:** A scheduler, Google OIDC, authorization enforcement,
+  Streamlit interface, CI/CD, and AWS deployment.
 
 ## Requirements
 
@@ -50,26 +52,64 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Set `DATABASE_URL` locally (for example in an ignored `.env` file loaded by a
-future application entry point). The database engine reads this variable; no
-database credentials are stored in source code. Public GitHub repository
-requests work without a token; optionally set `GITHUB_TOKEN` to raise the
-documented rate limit. Never commit that token.
+Set `DATABASE_URL` in the current PowerShell session; the command-line modules
+read environment variables directly and do not load `.env` files. Replace the
+placeholders with local database credentials. No database credentials are
+stored in source code. Public GitHub repository requests work without a token;
+optionally set `GITHUB_TOKEN` to raise the documented rate limit. Never commit
+that token.
 
-Collectors currently call GitHub `GET /repos/{owner}/{repo}`, PyPI Stats
-`/api/packages/{package}/recent?period=day`, and HN Algolia
-`/api/v1/search` for stories. GitHub and PyPI rate behavior is documented and
-handled conservatively; HN Algolia has no verified published numeric quota.
-The collectors surface HTTP and retry metadata but do not retry automatically.
-PyPI data updates daily, and HN search results are bounded to 100 hits per
-request.
+Collectors call GitHub `GET /repos/{owner}/{repo}`, PyPI Stats
+`/api/packages/{package}/recent` and HN Algolia `/api/v1/search` for stories.
+GitHub and PyPI rate behavior is documented and handled conservatively; HN
+Algolia has no verified published numeric quota. Requests time out after 15
+seconds. The pipeline retries connection failures and selected transient HTTP
+responses at most three times. It honors `Retry-After` up to a 60-second
+in-process wait budget; a longer provider delay is deferred instead of being
+retried early. Permanent client errors are not retried.
+
+The collection module loads enabled tracked sources and records a separate
+run per source. It stores each complete provider response as raw JSON before
+processing. Metrics for a source are committed together; if processing or a
+metric write fails, raw data remains available and no partial metric batch is
+committed. A failed source does not prevent other sources from being processed.
+Each invocation is assigned a UTC six-hour observation slot. Re-running inside
+that slot creates a new run attempt but uses the same metric observation key,
+so existing metrics are not duplicated or overwritten. A later six-hour slot
+is a new observation, even if a provider returns the same values.
+
+PyPI's unfiltered `recent` response contains daily, weekly, and monthly
+download windows in one API response. Its data is updated once daily, so
+six-hour polls can repeat the same values. GitHub's `open_issues_count` can
+include pull requests. Hacker News metrics are explicitly totals over the
+stories retrieved by the bounded search request, not all matching stories;
+Algolia's `nbHits` may be approximate. None of these metrics proves that an
+employee adopted or used an AI tool.
+
+The deployed scheduler is deferred. At deployment, invoke collection every six
+hours and retention cleanup once daily. The modules can be run manually with
+these PowerShell commands after setting `DATABASE_URL`:
+
+```powershell
+$env:DATABASE_URL = "postgresql+psycopg://<user>:<password>@localhost:5432/team_data_hub"
+.\.venv\Scripts\python.exe -m app.collect
+.\.venv\Scripts\python.exe -m app.retention
+```
+
+The collection command prints a JSON summary and exits nonzero if any source
+fails. Logs are JSON events with provider, source ID, run ID, duration,
+outcome, and safe error category; tokens, connection strings, and raw payloads
+are not logged. Retention expires payload JSON older than 30 days while
+preserving traceability metadata and processed metric foreign keys.
 
 Run the schema and fictional seed fixtures against a newly created local
 database:
 
 ```powershell
-psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/001_schema.sql
-psql "$env:DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/002_seed.sql
+psql --host localhost --username your_user --dbname team_data_hub `
+  -v ON_ERROR_STOP=1 -f sql/001_schema.sql
+psql --host localhost --username your_user --dbname team_data_hub `
+  -v ON_ERROR_STOP=1 -f sql/002_seed.sql
 ```
 
 Seed values are explicitly synthetic and are not API responses. The SQL files
@@ -88,17 +128,24 @@ substituted with SQLite.
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql+psycopg://user:password@localhost:5432/team_data_hub_test"
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m compileall -q app tests
+.\.venv\Scripts\python.exe -m pip check
 ```
 
-Use local credentials only; never commit `.env` or Streamlit secrets.
+The placeholder credentials above are examples only. Use local credentials
+only; never commit `.env` or Streamlit secrets. If `TEST_DATABASE_URL` is
+unset, PostgreSQL-specific tests are skipped; SQLite is not used as a
+PostgreSQL integration substitute.
 
 ## Project layout
 
 - `app/`: Application package and database engine setup.
-- `app/collectors/`: Provider request clients; `app/processing/` and
-  `app/auth/` remain component boundaries for later stages.
+- `app/collectors/`: Provider request clients.
+- `app/processing/`: Independently testable provider transformations.
+- `app/collect.py`: Six-hour collection orchestration and executable entry point.
+- `app/retention.py`: Executable daily raw-payload cleanup.
 - `sql/`: Plain PostgreSQL schema, synthetic seed data, and example queries.
-- `tests/`: Database configuration and PostgreSQL integration tests.
+- `tests/`: Mocked provider/processing tests and PostgreSQL integration tests.
 - `docs/architecture.md`: Architecture, relational model, and design notes.
 - `docs/decision-log.md`: Decisions and trade-offs.
 - `docs/ai-working-log.md`: Verified setup issues, fixes, and work history.

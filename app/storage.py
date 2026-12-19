@@ -8,6 +8,8 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app.processing.common import ProcessedMetric
+
 
 INSERT_RAW_DATA = text(
     """
@@ -23,6 +25,20 @@ INSERT_RAW_DATA = text(
     )
     ON CONFLICT (collection_run_id, source_id, source_record_key) DO NOTHING
     RETURNING id
+    """
+)
+
+INSERT_PROCESSED_METRIC = text(
+    """
+    INSERT INTO processed_metrics (
+        id, organization_id, team_id, source_id, raw_data_id, metric_name,
+        metric_value, metric_unit, observed_at, dimensions
+    )
+    VALUES (
+        :id, :organization_id, :team_id, :source_id, :raw_data_id, :metric_name,
+        :metric_value, :metric_unit, :observed_at, CAST(:dimensions AS jsonb)
+    )
+    ON CONFLICT (source_id, metric_name, observed_at) DO NOTHING
     """
 )
 
@@ -95,3 +111,35 @@ def expire_raw_payloads(
     expiry_time = expired_at or datetime.now(timezone.utc)
     result = connection.execute(EXPIRE_RAW_PAYLOADS, {"expired_at": expiry_time})
     return result.rowcount
+
+
+def store_processed_metrics(
+    connection: Connection,
+    *,
+    organization_id: str,
+    team_id: str,
+    source_id: str,
+    raw_data_id: str,
+    metrics: list[ProcessedMetric],
+    observed_at: datetime,
+) -> int:
+    """Insert metrics atomically in the caller's transaction; retries do not update."""
+    inserted = 0
+    for metric in metrics:
+        result = connection.execute(
+            INSERT_PROCESSED_METRIC,
+            {
+                "id": str(uuid4()),
+                "organization_id": organization_id,
+                "team_id": team_id,
+                "source_id": source_id,
+                "raw_data_id": raw_data_id,
+                "metric_name": metric.metric_name,
+                "metric_value": metric.metric_value,
+                "metric_unit": metric.metric_unit,
+                "observed_at": observed_at,
+                "dimensions": json.dumps(metric.dimensions),
+            },
+        )
+        inserted += max(result.rowcount, 0)
+    return inserted
