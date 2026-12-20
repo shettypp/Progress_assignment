@@ -139,6 +139,32 @@ Keep 80 and 443 open for public ACME and redirects. Check the trusted chain,
 WebSockets and exact Streamlit redirect_uri before signing in. Update DNS
 on address changes. Remove OAuth callbacks and DNS before releasing the IP.
 
+## Recovery after the first RDS subnet group request
+
+Keep the original resources.jsonl and target.json in secrets/stage-8b.
+Use one trusted checkout. Refresh the MFA role session interactively if
+needed. This command only verifies the ledger against live AWS inventory.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\provision.py --recover
+```
+
+Only after explicit approval to create billable resources, use this command
+instead of the original launch. It repeats verification and uses the original
+EC2 client token. No existing network resource is recreated or edited.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\provision.py --recover --confirm RECOVER-team-data-hub-ap-south-2
+```
+
+This path accepts only a ledger ending at the first create-db-subnet-group
+request. It checks for downstream conflicts at preflight and again before
+each creation. It creates resources.recovery.jsonl exclusively in the same
+ignored directory before writes. Any prior recovery attempt, unexpected
+resource or mismatch requires manual reconciliation. Preserve both files
+and inspect AWS after any failure. Never clear a guard to force a retry.
+The local file guard does not coordinate launches from separate checkouts.
+
 ## Future launch and teardown
 
 Only after separate authorization, review cost, confirm an administrator can

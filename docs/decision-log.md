@@ -286,3 +286,36 @@ open inputs are recorded in the later Stage 3 decision below.
 - Use an MFA role profile, RDS-managed master secret and separately controlled
   app parameters. Default to read-only checks and preserve a partial-run ledger.
   See docs/stage-8b.md for the updated IAM setup and teardown.
+
+## 2026-12-20 - Stage 8B partial provisioning recovery
+
+- Stop at the unconfirmed CreateDBSubnetGroup request. Preserve the original
+  ledger and launch token. The ordinary preflight rejects an existing ledger
+  and overlapping resources by design. Do not clear those safeguards.
+- Read-only reconciliation in ap-south-2 confirmed one local-only route table,
+  two associations, two available private subnets in 2a and 2b in the target
+  VPC, and the intended web and database groups. No matching DB subnet group,
+  DB instance, project-tagged EC2 instance or app log group was found.
+- The requested team-data-hub name meets the documented naming rules. The
+  rejected value remains unknown. Obtain the redacted CloudTrail errorMessage
+  and requestParameters before deciding on any change to names, IAM or timing.
+- For a separately authorized recovery, validate IDs, ownership, tags, routes,
+  rules and live state under a single-run lock. Reuse matching resources,
+  abort on drift and create only confirmed missing resources. Start with the
+  DB subnet group, verify membership and readiness, then reconcile each later
+  step. Preserve the EC2 client token for identical launch parameters.
+
+## 2026-12-20 - Guarded Stage 8B recovery
+
+- The owner supplied the CreateDBSubnetGroup CloudTrail message, "Missing
+  necessary credentials. Please check UsingWithRDS.IAM.ServiceLinkedRoles.html".
+  This identifies the RDS service-linked credentials issue. Keep the verified
+  subnet configuration and name. The owner manually created AWSServiceRoleForRDS
+  with AmazonRDSServiceRolePolicy through IAM. Neither CLI profile could
+  independently inspect that role. The actual write remains untested.
+- Limit recovery to the original network-complete ledger boundary. Verify live
+  ownership and exact configuration, preserve the original EC2 client token,
+  and exclusively create a separate local journal only on explicit confirmation.
+  Stop on drift, a prior recovery or existing downstream resources. The original
+  wrapper discarded the actionable AWS message. Retain a sanitized first
+  service error line and suppress raw CLI output and command arguments.

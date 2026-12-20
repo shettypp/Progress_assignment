@@ -324,3 +324,36 @@
   Windows denied the default pytest temp folder. A fresh ignored workspace
   temp folder resolved it. Six offline tests passed and 39 simulated requests
   matched local CLI model fields. No cloud writes or live DB tests.
+
+## 2026-12-20 - Stage 8B failure investigation
+
+- Inspected the script, runbook and ignored ledger. Its last record was a
+  CreateDBSubnetGroup attempt around 10:45:58 UTC with no success record.
+  The operator reported InvalidParameterValue. The wrapper captures stderr
+  but retains only the code and gives generic MFA/IAM advice. This lost the
+  service message. Future diagnostics should retain sanitized service text
+  and a request ID when available without logging raw payloads or credentials.
+- Corrected a local query assembly error and verified the source account
+  against the ledger before accepting inventory. Both intended DB subnets
+  were available with 251 free IPv4 addresses each and public auto-assignment
+  off. RDS offered PostgreSQL 17.12 in both zones. Offline field, ID, name
+  and local policy checks passed. They cannot prove the original wire values.
+- Both CLI profiles received AccessDeniedException for CloudTrail event
+  lookup. No local CLI history database was present. DescribeEvents rejected
+  the db-subnet-group filter, so I queried all supported sources over the
+  last hour and found no matching project event. That filter error was
+  separate from the provisioning failure. No provisioning retry or AWS writes.
+
+## 2026-12-20 - Stage 8B recovery implementation
+
+- The owner supplied CloudTrail evidence of missing RDS service-linked
+  credentials and reported manual creation of AWSServiceRoleForRDS with
+  AmazonRDSServiceRolePolicy. Both profiles denied iam:GetRole. Fixed the
+  wrapper that stripped AWS error detail and tested the reported message.
+- Compilation and 26 targeted provisioning tests passed with mocked AWS calls.
+  Tests cover the original interruption, read-only recovery, changed resources,
+  late conflicts, original token reuse and a second interruption.
+- Live --recover verification passed in ap-south-2. The account, profile,
+  seven network records, ownership, routes and group rules matched. No
+  downstream conflicts were found. The ledger hash stayed unchanged and
+  no recovery journal was created. No live creation or deletion was attempted.
