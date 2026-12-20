@@ -362,3 +362,13 @@ open inputs are recorded in the later Stage 3 decision below.
   timers. Write only fixed lifecycle events and numeric job summaries to
   existing CloudWatch streams under host-*. This avoids a new agent or IAM
   grants. See [release instructions](stage-8c-release.md).
+
+### Stage 8C continuation through browser Session Manager
+
+- Use the existing interactive channel and a pinned fast-forward after CI.
+  No IAM expansion, shell command grant, database initialization or owner
+  login. The deployment document is absent. Defer unattended delivery until
+  live deployment and explicit IAM approval.
+- Validate OAuth before starting services. Confirm the exact Google email
+  twice and use the existing locked bootstrap. Keep Manager source setup
+  interactive. Gate timers on successful jobs and recent processed data.

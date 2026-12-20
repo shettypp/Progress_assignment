@@ -54,8 +54,50 @@ def event(job, status, **counts):
         "--log-events", json.dumps([{"timestamp": time.time_ns() // 1000000, "message": msg}]))
 
 
+def oauth_config(site):
+    config = parameter("streamlit-auth")
+    auth = tomllib.loads(config)["auth"]
+    if (auth["redirect_uri"] != "https://" + site + "/oauth2callback"
+            or auth["server_metadata_url"] != "https://accounts.google.com/.well-known/openid-configuration"
+            or not auth["client_id"].endswith(".apps.googleusercontent.com")
+            or not auth["client_secret"] or len(auth["cookie_secret"]) < 32):
+        raise ValueError("Check OAuth configuration")
+    return config
+
+
+def confirm_admin(db, email):
+    from app.auth.bootstrap import bootstrap_first_admin
+
+    account = db.execute(text(
+        "SELECT id, role, status FROM users WHERE email = :email"
+    ), {"email": email.strip().lower()}).one_or_none()
+    if account is None:
+        sys.exit("No matching Google account. Verify sign-in and email.")
+    if account.role == "admin" and account.status == "active":
+        return
+    if account.status != "pending":
+        sys.exit("Account is not pending.")
+    bootstrap_first_admin(db, user_id=account.id, confirm=True)
+
+
 def run(job):
+    if job == "oauth":
+        oauth_config(sys.argv[2])
+        return 0
     url = validate_url(parameter("database-url"))
+    if job in {"admin-email", "sources", "metrics"}:
+        engine = create_engine(url, connect_args={"connect_timeout": 8})
+        with engine.begin() as db:
+            if job == "admin-email":
+                confirm_admin(db, sys.stdin.readline())
+            else:
+                condition = "" if job == "sources" else """
+                    AND EXISTS (SELECT FROM processed_metrics m WHERE m.source_id=s.id
+                                AND m.observed_at >= now() - interval '6 hours')"""
+                if not db.execute(text("SELECT EXISTS (SELECT FROM tracked_sources s "
+                                       "WHERE s.is_active " + condition + ")")).scalar_one():
+                    sys.exit("No active source or recent metrics. Timers left unchanged.")
+        return 0
     if job == "check":
         engine = create_engine(url, connect_args={"connect_timeout": 8})
         with engine.connect() as db:
@@ -69,12 +111,7 @@ def run(job):
         event(job, "passed")
         return 0
     if job == "web":
-        config = parameter("streamlit-auth")
-        auth = tomllib.loads(config)["auth"]
-        if (auth["redirect_uri"] != "https://" + os.environ["SITE"] + "/oauth2callback"
-                or auth["server_metadata_url"] != "https://accounts.google.com/.well-known/openid-configuration"
-                or not auth["client_id"].endswith(".apps.googleusercontent.com") or not auth["client_secret"] or len(auth["cookie_secret"]) < 32):
-            raise ValueError("Check OAuth configuration")
+        config = oauth_config(os.environ["SITE"])
         directory = Path(os.environ["HOME"]) / ".streamlit"
         directory.mkdir(mode=0o700, exist_ok=True)
         with (directory / "secrets.toml").open("w", encoding="utf-8") as file:
@@ -103,7 +140,8 @@ def run(job):
 if __name__ == "__main__":
     os.umask(0o077)
     job = sys.argv[1]
-    if job not in {"web", "check", "bootstrap", "collect", "retention"}:
+    if job not in {"web", "check", "bootstrap", "collect", "retention",
+                   "oauth", "admin-email", "sources", "metrics"}:
         sys.exit("Unknown task")
     try:
         sys.exit(run(job))

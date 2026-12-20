@@ -73,3 +73,45 @@ def test_units_and_sql():
     sql = (HERE / "initialize.sql").read_text()
     assert r"\ir ../sql/initialize_production.sql" in sql and "002_seed" not in sql
     assert r"\password tdh_app" in sql and "GRANT ALL" not in sql.upper()
+
+
+@pytest.mark.parametrize("state", ["missing", "member", "admin", "pending"])
+def test_admin_confirmation(monkeypatch, state):
+    from app.auth import bootstrap
+
+    promoted = []
+    monkeypatch.setattr(bootstrap, "bootstrap_first_admin",
+                        lambda db, **kwargs: promoted.append(kwargs))
+    account = None if state == "missing" else SimpleNamespace(
+        id="candidate", role=None if state == "pending" else state,
+        status="pending" if state == "pending" else "active")
+
+    def execute(sql, params):
+        assert "WHERE email = :email" in str(sql)
+        assert params == {"email": "operator@example.test"}
+        return SimpleNamespace(one_or_none=lambda: account)
+
+    db = SimpleNamespace(execute=execute)
+    if state in {"missing", "member"}:
+        with pytest.raises(SystemExit):
+            runtime.confirm_admin(db, "Operator@example.test")
+    else:
+        runtime.confirm_admin(db, "Operator@example.test")
+    assert promoted == ([{"user_id": "candidate", "confirm": True}] if state == "pending" else [])
+
+
+@pytest.mark.parametrize("job", ["sources", "metrics"])
+def test_stop_before_timers(monkeypatch, job):
+    from contextlib import nullcontext
+
+    def execute(sql):
+        assert "is_active" in str(sql)
+        assert ("observed_at" in str(sql)) == (job == "metrics")
+        return SimpleNamespace(scalar_one=lambda: False)
+
+    db = SimpleNamespace(execute=execute)
+    monkeypatch.setattr(runtime, "parameter", lambda _: URL)
+    monkeypatch.setattr(runtime, "create_engine",
+                        lambda *a, **kw: SimpleNamespace(begin=lambda: nullcontext(db)))
+    with pytest.raises(SystemExit, match="Timers left unchanged"):
+        runtime.run(job)

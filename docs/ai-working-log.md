@@ -400,3 +400,16 @@
   four simulated CI outcomes and static unit and SQL checks passed. No live
   psql, systemd, SSM execution, Google sign-in, HTTPS or CloudWatch writes
   were tested. The operator must verify these in sequence on the host.
+
+### Stage 8C continuation
+
+- Operator reports installation, three providers and zero users after init.
+  Read-only checks found the expected runtime profile, running host, online
+  SSM and only the database SecureString. IAM policy and group listing was
+  denied. Runtime policy templates are not proof of effective access.
+  DescribeDocument returned InvalidDocument for team-data-hub-deploy.
+- Added interactive finish and resume. Compilation, Bash syntax and 110
+  targeted tests passed. Corrected the mock service state and Windows input
+  line endings in the local harness. Eight simulated flows passed including
+  resume, pause and failure gates. No live service or IAM changes. OAuth
+  parameter creation, login, jobs and public verification remain pending.

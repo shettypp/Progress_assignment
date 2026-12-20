@@ -197,3 +197,45 @@ Do not repeat provisioning, grant broader permissions or load demo users.
 References: [RDS TLS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html),
 [psql password prompts](https://www.postgresql.org/docs/17/app-psql.html),
 [Streamlit auth](https://docs.streamlit.io/develop/concepts/connections/authentication).
+
+## Resume after database initialization
+
+For an existing installation at bbf0be6 with the database already initialized,
+skip sections 1 and 2. Create only the missing SecureString in section 3.
+Verify the **push** run on main succeeded for the exact 40-character release
+SHA. Use the following in browser Session Manager with that SHA and your
+registered hostname. This update assumes unchanged dependencies. Run it
+interactively so the session stays connected to the prompts.
+
+```bash
+sudo bash -euc '
+cd /opt/team-data-hub/app
+sha=$1
+[[ $sha =~ ^[0-9a-f]{40}$ && -z $(git status --porcelain) ]]
+timeout 60 git fetch --no-tags https://github.com/shettypp/Progress_assignment.git "$sha"
+git merge --ff-only "$sha"
+[[ $(git rev-parse HEAD) == "$sha" ]]
+exec bash deploy/host.sh finish "$2"
+' finish VERIFIED_SHA YOUR-LABEL.duckdns.org
+```
+
+The command requires a clean checkout and a fast-forward. It validates the
+OAuth settings, database and log delivery, starts the web services and tests
+the redirect and certificate through loopback. Verify public HTTPS and Google
+sign-in in a separate browser tab. Only after seeing pending approval, enter
+your own verified Google email twice at the hidden prompts. No Google or RDS
+password is requested. The existing bootstrap handles promotion. An already
+active Admin can resume with the same email.
+
+Sign out and in. A second Google test user must sign in before you can
+approve them as Manager for the intended team. Have that Manager configure
+a public source. Enter RUN to test jobs and enable timers after recent metrics
+exist. Enter alone pauses safely. Run the same command to resume. Check
+CloudWatch and dashboard freshness as in section 6. If the session closes
+during a job, inspect systemd status before retrying. A partially enabled
+timer pair requires inspection. A running web service keeps its current
+configuration until restarted.
+
+Use the existing session for this release. A future unattended deployment
+would need a reviewed, fixed-function SSM document and separate GitHub
+OIDC role approval. Keep identity bootstrap outside that document.

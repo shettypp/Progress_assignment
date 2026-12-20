@@ -19,6 +19,57 @@ owner() {
 }
 
 case "$1" in
+finish)
+    [[ -t 0 ]] || { echo 'Use an interactive SSM session'; exit 1; }
+    site=$2
+    [[ $site =~ ^[a-z0-9][a-z0-9-]*\.duckdns\.org$ ]] || exit 1
+    stage() { bash deploy/host.sh "$@"; }
+    task() { as_app "$py" -m deploy.runtime "$@"; }
+    task oauth "$site"
+    if ! systemctl is-active --quiet tdh-web; then
+        stage web "$site"
+    else
+        task check
+        grep -Fxq "Environment=HOME=/run/tdh-web SITE=$site" "$units/tdh-web.service"
+        systemctl start tdh-caddy
+    fi
+    for unit in tdh-web tdh-caddy; do
+        systemctl is-enabled --quiet "$unit"
+        systemctl is-active --quiet "$unit"
+    done
+    probe() { curl -fsS --max-time 5 --resolve "$site:$1:127.0.0.1" "${@:2}"; }
+    [[ $(probe 80 --retry 5 --retry-connrefused --retry-delay 2 -o /dev/null -w '%{redirect_url}' "http://$site/") == "https://$site/" ]]
+    for attempt in {1..18}; do
+        if [[ $(probe 443 "https://$site/_stcore/health" 2>/dev/null) == ok ]]; then break; fi
+        sleep 5
+    done
+    [[ $(probe 443 "https://$site/_stcore/health") == ok ]]
+    echo "HTTPS healthy. Visit https://$site and sign in with the intended Google Admin."
+    echo 'Confirm pending approval or existing Admin access before proceeding.'
+    read -rsp 'Verified Google email to promote (hidden): ' email
+    echo
+    read -rsp 'Repeat email to confirm first Admin (hidden): ' confirm
+    echo
+    [[ -n $email && $email == "$confirm" ]] || { echo 'Confirmation failed'; exit 1; }
+    printf '%s\n' "$email" | task admin-email
+    unset email confirm
+    echo 'Admin verified. Sign in again. Approve a separate Manager and have them add a source.'
+    read -rp 'Type RUN once a source is active, or press Enter to resume later: ' answer
+    [[ $answer == RUN ]] || { echo 'Paused before jobs'; exit 0; }
+    task sources
+    if systemctl is-active --quiet tdh-collect.timer tdh-retention.timer; then
+        echo 'Timer already running. Inspect both timers before manual changes.'
+    else
+        stage jobs
+        task metrics
+        stage timers
+    fi
+    for timer in tdh-collect.timer tdh-retention.timer; do
+        systemctl is-enabled --quiet "$timer"
+        systemctl is-active --quiet "$timer"
+    done
+    echo 'Both timers enabled and active.'
+    ;;
 install)
     command -v aws psql curl runuser
     as_app "$py" -c 'import sys; assert sys.version_info[:2] == (3,12) and sys.prefix != sys.base_prefix'
@@ -77,5 +128,5 @@ timers)
     systemctl enable --now tdh-collect.timer tdh-retention.timer
     systemctl list-timers 'tdh-*' --no-pager
     ;;
-*) echo 'Expected install, init, check, web, pending, admin, jobs or timers'; exit 1 ;;
+*) echo 'Expected finish, install, init, check, web, pending, admin, jobs or timers'; exit 1 ;;
 esac
