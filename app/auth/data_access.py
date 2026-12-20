@@ -94,12 +94,16 @@ def list_processed_metrics(
         SELECT metric.id, metric.organization_id, metric.team_id,
                metric.source_id, source.display_name AS source_name,
                metric.metric_name, metric.metric_value, metric.metric_unit,
-               metric.observed_at, metric.dimensions
+               metric.observed_at, metric.dimensions, source.provider_id,
+               run.finished_at AS successful_collection_at
         FROM processed_metrics AS metric
         JOIN tracked_sources AS source
           ON source.id = metric.source_id
          AND source.organization_id = metric.organization_id
          AND source.team_id = metric.team_id
+        JOIN raw_data AS raw ON raw.id = metric.raw_data_id
+        LEFT JOIN collection_runs AS run
+          ON run.id = raw.collection_run_id AND run.status = 'succeeded'
         WHERE {' AND '.join(conditions)}
         ORDER BY metric.observed_at DESC, metric.metric_name
         """,
@@ -132,7 +136,7 @@ def list_team_aggregates(
         WITH ranked_metrics AS (
             SELECT metric.organization_id, metric.team_id, metric.source_id,
                    metric.metric_name, metric.metric_unit, metric.metric_value,
-                   metric.observed_at,
+                   metric.observed_at, metric.dimensions,
                    ROW_NUMBER() OVER (
                        PARTITION BY metric.organization_id, metric.team_id,
                                     metric.source_id, metric.metric_name
@@ -144,7 +148,10 @@ def list_team_aggregates(
         )
         SELECT {dimensions}metric.metric_name, metric.metric_unit,
                SUM(metric.metric_value) AS metric_total,
-               COUNT(*) AS observations, MAX(metric.observed_at) AS latest_observed_at
+               COUNT(*) AS observations, MAX(metric.observed_at) AS latest_observed_at,
+               BOOL_OR(metric.dimensions ->> 'synthetic' = 'true')
+                   IS TRUE AS includes_synthetic,
+               MIN(metric.observed_at) AS oldest_observed_at
         FROM ranked_metrics AS metric
         WHERE metric.metric_rank = 1
         GROUP BY {groups}metric.metric_name, metric.metric_unit

@@ -294,3 +294,11 @@
   consent screen is in Testing, and perform one real browser sign-in after
   configuration. Current tenant filtering is application-enforced, not
   PostgreSQL RLS.
+## 2026-12-20 - Stage 6 dashboard
+
+- Extended Streamlit with scoped metrics, history, freshness and management.
+  Fixed a test mock that submitted a form unintentionally. Compilation and
+  63 dashboard and processing tests passed with pytest caching disabled.
+- Streamlit AppTest stalled during local socket setup in the sandbox.
+  A separate member dashboard smoke test passed outside it with synthetic
+  rows. Live PostgreSQL and Google sign-in were not exercised.

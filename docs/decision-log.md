@@ -260,3 +260,10 @@ open inputs are recorded in the later Stage 3 decision below.
   CI/CD, cloud secrets, MFA, audit events, PostgreSQL RLS, and cloud deployment
   remain unverified or deferred. Database credentials with direct SQL access
   can bypass application-enforced filtering and must be restricted.
+## 2026-12-20 - Stage 6 dashboard
+
+- Use the existing scoped reads and writes. Only admins and managers read run
+  status. Members see completion times linked to their assigned metrics,
+  which can omit successful retries that produced no new observations.
+- Warn after 12 hours (two six-hour slots). Check each latest series and the
+  oldest contributor to each team total. Flag synthetic contributions.
