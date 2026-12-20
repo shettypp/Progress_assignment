@@ -302,3 +302,11 @@
 - Streamlit AppTest stalled during local socket setup in the sandbox.
   A separate member dashboard smoke test passed outside it with synthetic
   rows. Live PostgreSQL and Google sign-in were not exercised.
+
+## 2026-12-20 - Stage 7 continuous integration
+
+- Added push and pull request checks. Verified YAML parsing, trigger and service
+  settings, URL consistency and Bash syntax using existing local tools.
+- Compilation and pip check passed. Local pytest passed 84 tests and skipped
+  25 PostgreSQL tests with the test URL unset. GitHub Actions, PostgreSQL,
+  Gitleaks and pip-audit execution await the manual push.

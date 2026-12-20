@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_DB: team_data_hub_test
+          # Disposable service only. These run identifiers are public.
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d team_data_hub_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan Git history for secrets
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git --redact --log-opts="--all HEAD" /repo
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install project dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip check
+
+      - name: Compile Python
+        run: .venv/bin/python -m compileall -q app tests streamlit_app.py
+
+      - name: Run full suite including PostgreSQL and tenant isolation
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://ci:ci-${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/team_data_hub_test
+        run: |
+          : "${TEST_DATABASE_URL:?PostgreSQL tests require TEST_DATABASE_URL}"
+          .venv/bin/python -m pytest -q -ra
+
+      - name: Audit installed project dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/audit"
+          "$RUNNER_TEMP/audit/bin/python" -m pip install pip-audit
+          packages="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$RUNNER_TEMP/audit/bin/pip-audit" --strict --path "$packages"

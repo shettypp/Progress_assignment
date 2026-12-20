@@ -20,8 +20,8 @@ employee AI adoption.
   orchestration, bounded transient retries, and retention command added.
 - **Stage 5:** Native Streamlit Google OIDC sign-in, pending-account
   provisioning, database-backed roles and tenant-scoped data services added.
-- **Not implemented yet:** The full dashboard, six-hour/daily scheduler,
-  CI/CD, and AWS deployment.
+- **Stage 6:** Role-based Streamlit dashboard with history and freshness warnings.
+- **Stage 7:** GitHub Actions CI configured. Scheduling and deployment remain pending.
 
 ## Requirements
 
@@ -179,6 +179,15 @@ restrict database access to the application/operator. Native Google sign-in
 has not been exercised because OAuth credentials and console setup are user
 actions.
 
+## Continuous integration
+
+Every push and pull request runs the `checks` job in [CI](.github/workflows/ci.yml)
+on Ubuntu with Python 3.12 and a temporary PostgreSQL 17 service. It scans Git
+history with Gitleaks, checks dependencies with `pip check`, compiles Python,
+runs the full pytest suite including tenant isolation, and audits the installed
+packages with `pip-audit`. Failures block success. No repository secrets are
+required. Stage 8 can depend on `checks` using `needs: checks`.
+
 ## Tests
 
 Provider collector tests use mocked HTTP responses and need no network. The
@@ -236,8 +245,7 @@ are never substituted with SQLite.
 - `app/retention.py`: Executable daily raw-payload cleanup.
 - `app/auth/`: Google identity validation, database-backed access policy,
   scoped reads/writes, and one-time first-Admin bootstrap.
-- `streamlit_app.py`: Minimal OIDC sign-in and pending-account approval UI;
-  this is not the final dashboard.
+- `streamlit_app.py`: OIDC sign-in, account management and role-based dashboard.
 - `.streamlit/secrets.example.toml`: Placeholder-only local OIDC config.
 - `sql/`: Plain PostgreSQL schema, synthetic seed data, and example queries.
 - `tests/`: Mocked provider/processing tests and PostgreSQL integration tests.

@@ -267,3 +267,10 @@ open inputs are recorded in the later Stage 3 decision below.
   which can omit successful retries that produced no new observations.
 - Warn after 12 hours (two six-hour slots). Check each latest series and the
   oldest contributor to each team total. Flag synthetic contributions.
+
+## 2026-12-20 - Stage 7 continuous integration
+
+- One read-only checks job gates future deployment. Use a disposable PostgreSQL
+  17 service and require the test URL because the fixture skips when it is absent.
+- Scan full Git history with redacted Gitleaks output. Install pip-audit
+  separately so the audit covers the exact project environment tested.
