@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule Team Data Hub retention
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Unit=tdh-job@retention.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

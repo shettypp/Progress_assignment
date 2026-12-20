@@ -347,3 +347,18 @@ open inputs are recorded in the later Stage 3 decision below.
   a Python 3.12 virtual environment alongside system Python. Require a
   successful invocation and host checks before marking installation complete.
   Defer the release, database, secrets, HTTPS and application services.
+
+## 2026-12-20 - Stage 8C first release
+
+- Use a manual SSM session. Gate the first checkout on the exact successful
+  main push SHA and check Git HEAD again after cloning. Keep code root-owned
+  so the service user cannot replace operator scripts.
+- Require verified RDS TLS for the owner and application. Use the existing
+  production initializer, a non-owner login with table and column grants,
+  interactive password prompts and existing SecureString paths. Never run
+  the synthetic seed. Keep the Streamlit auth file in its private runtime
+  directory. Use the existing advisory-lock bootstrap only for a verified ID.
+- Use a digest-checked Caddy binary, loopback Streamlit and persistent UTC
+  timers. Write only fixed lifecycle events and numeric job summaries to
+  existing CloudWatch streams under host-*. This avoids a new agent or IAM
+  grants. See [release instructions](stage-8c-release.md).

@@ -1,0 +1,23 @@
+[Unit]
+Description=Team Data Hub dashboard
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+User=team-data-hub
+WorkingDirectory=/opt/team-data-hub/app
+RuntimeDirectory=tdh-web
+RuntimeDirectoryMode=0700
+Environment=HOME=/run/tdh-web SITE=SITE_HOST
+ExecStart=/opt/team-data-hub/.venv/bin/python -m deploy.runtime web
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

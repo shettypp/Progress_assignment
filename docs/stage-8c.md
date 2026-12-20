@@ -1,5 +1,9 @@
 # Stage 8C application deployment plan
 
+The operator reports host preparation complete. Continue with the
+[first-release runbook](stage-8c-release.md). The preparation notes below
+are historical. Do not repeat provisioning or host setup.
+
 ## Server preparation only
 
 The DuckDNS A record matched the EC2 public address. Systems Manager

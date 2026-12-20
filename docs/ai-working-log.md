@@ -385,3 +385,18 @@
   instance ID. SSM showed no invocations at verification time. Installation
   and host-side validation remain pending an authorized Console run.
   OAuth registration is owner-reported. No credentials were read.
+
+## 2026-12-20 - Stage 8C deployment handoff
+
+- Host setup and Git installation were operator-confirmed. GitHub API access
+  failed in the sandbox. The bounded external read confirmed CI success for
+  b24a90b before these additions. The new release checks its own run.
+- The Windows Streamlit help command hit a console encoding error. UTF-8
+  output let me verify the flags. The first local suite passed 103 tests
+  and failed one. The mocked process replacement returned into the job path.
+  Added an explicit return and reran successfully with 104 tests across
+  deployment, provisioning, dashboard, processing and collectors.
+- Python compilation, Bash syntax (host script and nine runbook blocks),
+  four simulated CI outcomes and static unit and SQL checks passed. No live
+  psql, systemd, SSM execution, Google sign-in, HTTPS or CloudWatch writes
+  were tested. The operator must verify these in sequence on the host.

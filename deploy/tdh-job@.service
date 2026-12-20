@@ -1,0 +1,15 @@
+[Unit]
+Description=Team Data Hub %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=team-data-hub
+WorkingDirectory=/opt/team-data-hub/app
+ExecStart=/opt/team-data-hub/.venv/bin/python -m deploy.runtime %i
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+UMask=0077

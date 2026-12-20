@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule Team Data Hub collect
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00 UTC
+Unit=tdh-job@collect.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target
