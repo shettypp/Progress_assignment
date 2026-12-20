@@ -249,3 +249,48 @@
   threshold suitable for provider outages, avoid summing historical snapshots
   as though they were distinct events, and keep the distinction between
   ecosystem signals and actual employee AI adoption visible.
+
+## 2026-12-20 — Stage 5: Google OIDC and tenant authorization
+
+- Implemented the Stage 5 identity adapter, pending-account provisioning,
+  database-resolved authorization, parameterized tenant-scoped reads/writes,
+  Admin bootstrap, inactive-account migration, and minimal Streamlit sign-in
+  and role-assignment interface. Updated the setup, architecture, and decision
+  documentation. The full dashboard and deployment remain out of scope.
+- Installed the declared dependencies on Windows after an initial transient
+  PyPI DNS/timeout failure. Verified Streamlit 1.68.0, Authlib 1.9.12,
+  `streamlit_app` import, `st.login`/`st.logout` availability, and a clean
+  `pip check`. The Linux requirements install and dependency check also
+  succeeded in the disposable runner.
+- The first host test attempt exposed a test-helper `TypeError`: `email` was
+  passed both positionally and as a claim override. Corrected the test to
+  apply overrides to the claims dictionary. A later host run passed 79 tests
+  and skipped 25 PostgreSQL-only tests; `compileall` passed.
+- An initial PostgreSQL run had three test assertion failures because the
+  assertions assumed only seed metrics and ignored the Stage 4 retry metric.
+  Corrected those checks to assert tenant/source scope and compare retained
+  counts rather than assuming fixture order.
+- A subsequent PostgreSQL run reported 103 passed and one failed in
+  `test_manager_reads_and_manages_only_its_team`. The test had deactivated
+  Noah and then tried to assign a new source to him. The service correctly
+  refused an inactive assignee; the test now reactivates Noah before creating
+  the source. The targeted PostgreSQL test then passed (**1 passed**), and the
+  final full PostgreSQL-backed suite passed (**104 passed**).
+- During the finalization attempt, one runner dependency download timed out
+  and one PowerShell Docker mount argument was initially constructed
+  incorrectly; both attempts stopped before tests. The corrected runner
+  reused the declared Linux dependencies, and the final targeted/full runs
+  completed. Disposable containers and the Docker network were removed.
+- Prajna reported that the overall Stage 5 execution had taken approximately
+  19 hours. For this finalization pass, implementation was frozen; only the
+  corrected test, this log, review, secret scan, and Git publication were
+  performed.
+- OAuth credentials and Google Console configuration were not supplied, so
+  real Google browser sign-in remains unverified. The placeholder example is
+  committed; the real secrets file remains absent and ignored. No cloud
+  resources were created.
+- AI output to double-check: confirm the Google OAuth client has the exact
+  local/deployment callback URLs, verify the assessor test-user list while the
+  consent screen is in Testing, and perform one real browser sign-in after
+  configuration. Current tenant filtering is application-enforced, not
+  PostgreSQL RLS.

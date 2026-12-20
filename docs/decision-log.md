@@ -17,10 +17,10 @@
 - **Decision:** Use PostgreSQL, SQLAlchemy Core, parameterized SQL, and plain
   SQL schema/seed files. PostgreSQL JSONB and composite foreign keys enforce
   the required relationships directly in the database.
-- **Decision:** Depend on Psycopg 3 without its bundled binary extra because
-  this Windows environment's Application Control blocks the bundled DLL.
-  PostgreSQL's system `libpq` client library is therefore required for
-  connections.
+- **Stage 2 dependency decision (superseded in Stage 5):** Psycopg 3 was
+  initially kept without its binary extra because this Windows environment's
+  Application Control blocked the bundled DLL; direct connections therefore
+  required system `libpq`.
 - **Rejected alternative:** SQLite is not used as a substitute for PostgreSQL;
   it does not exercise the JSONB and PostgreSQL constraint behavior required
   by this stage.
@@ -196,3 +196,67 @@ open inputs are recorded in the later Stage 3 decision below.
   values unless the presentation layer marks staleness. A forced exit or
   database failure during run finalization can leave a run in `running`;
   there is no stale-run cleanup yet.
+
+## 2026-12-19 — Stage 5: Google OIDC and tenant authorization
+
+- **Authentication evidence:** Verified the current official
+  [Streamlit authentication guide](https://docs.streamlit.io/develop/concepts/connections/authentication),
+  [`st.login`](https://docs.streamlit.io/develop/api-reference/user/st.login),
+  [`st.user`](https://docs.streamlit.io/develop/api-reference/user/st.user),
+  and [Google OpenID Connect documentation](https://developers.google.com/identity/openid-connect/openid-connect).
+  Installed and checked Streamlit 1.68.0 and Authlib 1.9.12; Streamlit's
+  `auth` extra is declared in requirements. Real Google sign-in was not run
+  because it requires OAuth client setup by Prajna.
+- **Decision:** Use Streamlit-native OIDC and only accept its logged-in user
+  claims. Validate the single configured Google issuer, stable subject,
+  verified email, and token issue/expiry timestamps. Streamlit/Authlib performs
+  OIDC protocol and signature validation. The app does not decode tokens or
+  trust email addresses, submitted IDs, session-state roles, or role claims.
+- **Identity trade-off:** Keep `oidc_subject` as the unique database identity
+  and explicitly accept only Google's issuer. This avoids a subject migration
+  now; supporting another issuer later requires an issuer/subject composite
+  identity migration. Do not link a new subject by matching email.
+- **Provisioning:** First sign-in inserts a scope-free `pending` account.
+  Admin assigns roles/scopes after approval. No domain-based role assignment
+  or shared assessor password is used. The first Admin requires an already
+  pending Google identity, explicit `--confirm`, no active Admin, and a
+  transaction-level PostgreSQL advisory lock.
+- **Authorization:** Reload account status, role, organization, and team from
+  PostgreSQL for each service operation. Central parameterized query functions
+  enforce Admin global scope, Manager single-team scope, and Member detail
+  scope limited to assigned sources plus team-level aggregates. Aggregates
+  first select the latest observation per source/metric, avoiding historical
+  snapshot double-counting. Raw payloads are Admin-only. Manager writes are
+  limited to ordinary Members and sources inside their team. Role changes take
+  effect on the next query.
+- **Rejected alternatives:** Email-domain auto-grants and authentication-only
+  gating (not safe authorization); custom OAuth callback/token handling
+  (Streamlit provides supported native OIDC); PostgreSQL RLS (connection-pool
+  identity setup adds complexity not warranted for this assignment); and
+  password or query-parameter bypasses.
+- **Migration:** Add `sql/003_inactive_users.sql` to allow `inactive` accounts
+  while preserving role/scope consistency. No identity schema migration was
+  needed because the app restricts its only issuer to Google.
+- **Dependency reproducibility:** `requirements.txt` uses platform markers:
+  Linux installs `psycopg[binary]` as part of the normal requirements install,
+  while Windows installs pure Psycopg to avoid bypassing the host's
+  Application Control. Windows direct database connections still need
+  compatible `libpq`; the disposable Linux runner installs the manifest and
+  runs the PostgreSQL suite. Stage 2's manually worked-around Linux runner
+  failure is therefore resolved without CI/AWS manual post-install steps.
+- **Tests and corrections:** The first host run found one test-helper argument
+  collision (`email` supplied both positionally and as an override); fixed by
+  merging claim overrides after constructing the baseline. The first complete
+  Linux/PostgreSQL run passed 100 tests and failed three assertions that assumed
+  only seed metrics, overlooking Stage 4's committed retry metric. Assertions
+  were corrected to test scope membership and before/after counts instead of
+  fixture order. The final Linux/PostgreSQL run passed 103 tests. Final
+  Windows-host test results and checks are recorded in the AI working log.
+- **Dependency install issue:** The first Windows `pip install -r
+  requirements.txt` attempt timed out resolving `itsdangerous` because of a
+  temporary PyPI DNS/network failure. A retry succeeded without changing
+  Application Control or global Python.
+- **Known limitations:** Real OIDC callback/configuration, full dashboard,
+  CI/CD, cloud secrets, MFA, audit events, PostgreSQL RLS, and cloud deployment
+  remain unverified or deferred. Database credentials with direct SQL access
+  can bypass application-enforced filtering and must be restricted.

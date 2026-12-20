@@ -18,6 +18,7 @@ secrets/
 .streamlit/secrets.*
 **/.streamlit/secrets.toml
 **/.streamlit/secrets.*
+!**/.streamlit/secrets.example.toml
 
 # Python environments and generated files
 .venv/

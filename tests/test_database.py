@@ -13,10 +13,37 @@ from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.exc import IntegrityError
 
 from app import collect
+from app.auth.authorization import AccessDenied
+from app.auth.bootstrap import bootstrap_first_admin
+from app.auth.data_access import (
+    assign_user_role,
+    create_organization,
+    create_team,
+    create_tracked_source,
+    list_collection_runs,
+    list_organizations,
+    list_processed_metrics,
+    list_raw_records,
+    list_team_aggregates,
+    list_teams,
+    list_tracked_sources,
+    list_users,
+    set_member_status,
+    set_tracked_source_active,
+)
 from app.collectors.http import ProviderHTTPError
 from app.db import create_database_engine
 from app.processing.common import ProcessedMetric
 from app.storage import store_processed_metrics
+from app.auth.identity import (
+    GOOGLE_ISSUER,
+    IdentityConflict,
+    IdentityError,
+    load_existing_account,
+    provision_or_load_account,
+    validate_google_identity,
+)
+from app.auth.streamlit_adapter import verified_claims_from_streamlit_user
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,6 +149,7 @@ def postgres_database() -> Iterator[Engine]:
         with isolated_engine.begin() as connection:
             _execute_sql_file(connection, ROOT / "sql" / "001_schema.sql")
             _execute_sql_file(connection, ROOT / "sql" / "002_seed.sql")
+            _execute_sql_file(connection, ROOT / "sql" / "003_inactive_users.sql")
 
         yield isolated_engine
     finally:
@@ -442,6 +470,531 @@ def test_processed_metric_batch_rolls_back_on_invalid_write(
             )
         ).scalar_one()
     assert count == 0
+
+
+@pytest.fixture
+def rollback_connection(postgres_database) -> Iterator[Connection]:
+    connection = postgres_database.connect()
+    transaction = connection.begin()
+    try:
+        yield connection
+    finally:
+        if transaction.is_active:
+            transaction.rollback()
+        connection.close()
+
+
+def _google_claims(
+    user_id: str,
+    email: str,
+    *,
+    subject: str | None = None,
+    **overrides,
+) -> dict:
+    now_epoch = int(datetime.now(timezone.utc).timestamp())
+    claims = {
+        "iss": GOOGLE_ISSUER,
+        "sub": subject or f"synthetic-google-sub-{user_id}",
+        "email": email,
+        "email_verified": True,
+        "name": f"Test {user_id}",
+        "iat": now_epoch - 30,
+        "exp": now_epoch + 3600,
+        # These client-side fields are deliberately ignored by authorization.
+        "role": "admin",
+        "organization_id": "cedar",
+        "team_id": "cedar-platform",
+        "user_id": "admin-demo",
+    }
+    claims.update(overrides)
+    return claims
+
+
+def _add_noah_metric(connection: Connection) -> None:
+    connection.execute(
+        text(
+            """
+            INSERT INTO raw_data (
+                id, organization_id, team_id, source_id, provider_id,
+                collection_run_id, source_record_key, payload,
+                collected_at, payload_expires_at
+            )
+            VALUES (
+                'stage5-raw-noah', 'northstar', 'northstar-platform',
+                'source-north-repo-noah', 'github-rest', 'run-demo-github-ava',
+                'stage5-security-snapshot',
+                '{"synthetic": true}'::jsonb,
+                '2026-12-19 12:00:00+00', '2027-01-18 12:00:00+00'
+            )
+            """
+        )
+    )
+    connection.execute(
+        text(
+            """
+            INSERT INTO processed_metrics (
+                id, organization_id, team_id, source_id, raw_data_id,
+                metric_name, metric_value, metric_unit, observed_at
+            )
+            VALUES (
+                'stage5-metric-noah', 'northstar', 'northstar-platform',
+                'source-north-repo-noah', 'stage5-raw-noah',
+                'repository_stars', 6, 'count', '2026-12-19 12:00:00+00'
+            )
+            """
+        )
+    )
+
+
+def test_streamlit_adapter_only_returns_verified_identity_claims() -> None:
+    class MockStreamlitUser:
+        is_logged_in = True
+
+        def to_dict(self):
+            return _google_claims(
+                "member-ava",
+                "ava.patel@example.test",
+                role="admin",
+                session_state_role="admin",
+            )
+
+    claims = verified_claims_from_streamlit_user(MockStreamlitUser())
+    assert claims["sub"] == "synthetic-google-sub-member-ava"
+    assert "role" not in claims
+    assert "session_state_role" not in claims
+
+    class LoggedOutUser:
+        is_logged_in = False
+
+    with pytest.raises(IdentityError, match="sign-in"):
+        verified_claims_from_streamlit_user(LoggedOutUser())
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"iss": "https://attacker.example"},
+        {"sub": ""},
+        {"email": "not-an-email"},
+        {"email_verified": False},
+        {"iat": True},
+        {"exp": "later"},
+    ],
+)
+def test_invalid_or_untrusted_google_claims_are_rejected(overrides) -> None:
+    claims = _google_claims("member-ava", "ava.patel@example.test")
+    claims.update(overrides)
+    with pytest.raises(IdentityError):
+        validate_google_identity(claims)
+
+
+def test_expired_google_identity_is_rejected() -> None:
+    fixed_now = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+    claims = {
+        "iss": GOOGLE_ISSUER,
+        "sub": "subject-1",
+        "email": "person@example.test",
+        "email_verified": True,
+        "iat": int(fixed_now.timestamp()) - 120,
+        "exp": int(fixed_now.timestamp()) - 1,
+    }
+    with pytest.raises(IdentityError, match="expired"):
+        validate_google_identity(claims, now=fixed_now)
+
+
+def test_missing_google_identity_claim_is_rejected() -> None:
+    claims = _google_claims("member-ava", "ava.patel@example.test")
+    del claims["sub"]
+    with pytest.raises(IdentityError, match="subject"):
+        validate_google_identity(claims)
+
+
+def test_known_identity_resolves_authoritative_active_account(
+    rollback_connection: Connection,
+) -> None:
+    claims = _google_claims("member-ava", "ava.patel@example.test")
+    account = provision_or_load_account(rollback_connection, claims)
+    assert account.id == "member-ava"
+    assert account.role == "member"
+    assert account.organization_id == "northstar"
+    assert account.team_id == "northstar-platform"
+    assert account.status == "active"
+
+
+def test_unknown_identity_is_provisioned_pending_without_scope(
+    rollback_connection: Connection,
+) -> None:
+    claims = _google_claims(
+        "new-person",
+        "new.person@example.test",
+        subject="google-subject-new-person",
+    )
+    account = provision_or_load_account(rollback_connection, claims)
+    assert (account.status, account.role, account.organization_id, account.team_id) == (
+        "pending",
+        None,
+        None,
+        None,
+    )
+    assert load_existing_account(rollback_connection, claims) == account
+
+
+def test_verified_email_cannot_link_a_different_google_subject(
+    rollback_connection: Connection,
+) -> None:
+    claims = _google_claims(
+        "new-person",
+        "ava.patel@example.test",
+        subject="different-subject",
+    )
+    with pytest.raises(IdentityConflict):
+        provision_or_load_account(rollback_connection, claims)
+
+
+def test_pending_and_inactive_accounts_are_denied_protected_data(
+    rollback_connection: Connection,
+) -> None:
+    pending_claims = _google_claims("pending-demo", "pending@example.test")
+    with pytest.raises(AccessDenied):
+        list_processed_metrics(rollback_connection, pending_claims)
+
+    rollback_connection.execute(
+        text("UPDATE users SET status = 'inactive' WHERE id = 'member-ava'")
+    )
+    with pytest.raises(AccessDenied):
+        list_processed_metrics(
+            rollback_connection,
+            _google_claims("member-ava", "ava.patel@example.test"),
+        )
+
+
+def test_admin_has_global_reads_and_can_assign_a_pending_user(
+    rollback_connection: Connection,
+) -> None:
+    claims = _google_claims("admin-demo", "admin@example.test")
+    global_metrics = list_processed_metrics(rollback_connection, claims)
+    assert {
+        row["source_id"] for row in global_metrics
+    } == {"source-north-repo-ava", "source-cedar-news-ai"}
+    assert len(list_raw_records(rollback_connection, claims)) == 2
+    assert len(list_collection_runs(rollback_connection, claims)) == 3
+    assert len(list_users(rollback_connection, claims)) == 9
+    assert len(list_organizations(rollback_connection, claims)) == 2
+    assert len(list_teams(rollback_connection, claims)) == 3
+
+    assign_user_role(
+        rollback_connection,
+        claims,
+        user_id="pending-demo",
+        role="member",
+        organization_id="northstar",
+        team_id="northstar-data",
+    )
+    provisioned = load_existing_account(
+        rollback_connection,
+        _google_claims("pending-demo", "pending@example.test"),
+    )
+    assert (provisioned.role, provisioned.status, provisioned.team_id) == (
+        "member",
+        "active",
+        "northstar-data",
+    )
+
+
+def test_admin_only_can_create_organizations_and_teams(
+    rollback_connection: Connection,
+) -> None:
+    admin_claims = _google_claims("admin-demo", "admin@example.test")
+    create_organization(
+        rollback_connection,
+        admin_claims,
+        organization_id="stage5-org",
+        name="Stage Five Org",
+    )
+    create_team(
+        rollback_connection,
+        admin_claims,
+        team_id="stage5-team",
+        organization_id="stage5-org",
+        name="Stage Five Team",
+        slug="stage-five",
+    )
+    assert any(
+        team["id"] == "stage5-team"
+        for team in list_teams(rollback_connection, admin_claims)
+    )
+    with pytest.raises(AccessDenied):
+        create_organization(
+            rollback_connection,
+            _google_claims("manager-north-platform", "riley.chen@example.test"),
+            organization_id="manager-org",
+            name="Not Allowed",
+        )
+
+
+def test_manager_reads_and_manages_only_its_team(
+    rollback_connection: Connection,
+) -> None:
+    claims = _google_claims(
+        "manager-north-platform", "riley.chen@example.test"
+    )
+    metrics = list_processed_metrics(rollback_connection, claims)
+    assert {row["source_id"] for row in metrics} == {"source-north-repo-ava"}
+    assert len(list_tracked_sources(rollback_connection, claims)) == 3
+    assert {row["id"] for row in list_users(rollback_connection, claims)} == {
+        "member-ava",
+        "member-noah",
+    }
+    assert {row["id"] for row in list_collection_runs(rollback_connection, claims)} == {
+        "run-demo-github-ava"
+    }
+    aggregate_rows = list_team_aggregates(rollback_connection, claims)
+    assert any(
+        row["metric_name"] == "repository_stars" and row["metric_total"] == 42
+        for row in aggregate_rows
+    )
+    assert list_team_aggregates(
+        rollback_connection, claims, team_id="northstar-data"
+    ) == []
+
+    set_member_status(
+        rollback_connection,
+        claims,
+        user_id="member-noah",
+        status="inactive",
+    )
+    assert next(
+        user for user in list_users(rollback_connection, claims)
+        if user["id"] == "member-noah"
+    )["status"] == "inactive"
+    with pytest.raises(AccessDenied):
+        list_processed_metrics(
+            rollback_connection,
+            _google_claims("member-noah", "noah.kim@example.test"),
+        )
+    set_member_status(
+        rollback_connection,
+        claims,
+        user_id="member-noah",
+        status="active",
+    )
+    assert list_processed_metrics(
+        rollback_connection, claims, team_id="northstar-data"
+    ) == []
+    assert list_processed_metrics(
+        rollback_connection, claims, organization_id="cedar"
+    ) == []
+
+    source_id = create_tracked_source(
+        rollback_connection,
+        claims,
+        provider_id="github-rest",
+        source_type="repository",
+        external_id="northstar-labs/stage5",
+        display_name="Stage 5 repo",
+        assigned_user_id="member-noah",
+    )
+    set_tracked_source_active(
+        rollback_connection,
+        claims,
+        source_id=source_id,
+        is_active=False,
+    )
+    with pytest.raises(AccessDenied):
+        create_tracked_source(
+            rollback_connection,
+            claims,
+            provider_id="github-rest",
+            source_type="repository",
+            external_id="cedar-labs/not-ours",
+            display_name="Out-of-scope repo",
+            organization_id="cedar",
+            team_id="cedar-platform",
+        )
+    with pytest.raises(AccessDenied):
+        set_tracked_source_active(
+            rollback_connection,
+            claims,
+            source_id="source-cedar-news-ai",
+            is_active=False,
+        )
+
+
+def test_member_sees_own_detail_and_team_aggregates_only(
+    rollback_connection: Connection,
+) -> None:
+    _add_noah_metric(rollback_connection)
+    rollback_connection.execute(
+        text(
+            """
+            INSERT INTO processed_metrics (
+                id, organization_id, team_id, source_id, raw_data_id,
+                metric_name, metric_value, metric_unit, observed_at
+            )
+            VALUES (
+                'stage5-metric-ava-latest', 'northstar', 'northstar-platform',
+                'source-north-repo-ava', 'raw-demo-github-ava',
+                'repository_stars', 45, 'count', '2026-12-19 12:00:00+00'
+            )
+            """
+        )
+    )
+    claims = _google_claims("member-ava", "ava.patel@example.test")
+    metrics = list_processed_metrics(rollback_connection, claims)
+    assert {row["source_id"] for row in metrics} == {"source-north-repo-ava"}
+    assert len(list_tracked_sources(rollback_connection, claims)) == 1
+
+    aggregates = list_team_aggregates(rollback_connection, claims)
+    stars = next(row for row in aggregates if row["metric_name"] == "repository_stars")
+    assert stars["metric_total"] == 51
+    assert stars["observations"] == 2
+    assert "source_id" not in stars
+    assert "user_id" not in stars
+
+    assert list_team_aggregates(
+        rollback_connection, claims, team_id="northstar-data"
+    ) == []
+    assert list_processed_metrics(
+        rollback_connection, claims, assigned_user_id="member-noah"
+    ) == []
+    with pytest.raises(AccessDenied):
+        list_raw_records(rollback_connection, claims)
+    with pytest.raises(AccessDenied):
+        list_users(rollback_connection, claims)
+    with pytest.raises(AccessDenied):
+        list_collection_runs(rollback_connection, claims)
+
+
+def test_member_cannot_write_or_manager_cannot_escalate_or_move_users(
+    rollback_connection: Connection,
+) -> None:
+    member_claims = _google_claims("member-ava", "ava.patel@example.test")
+    manager_claims = _google_claims(
+        "manager-north-platform", "riley.chen@example.test"
+    )
+    with pytest.raises(AccessDenied):
+        create_tracked_source(
+            rollback_connection,
+            member_claims,
+            provider_id="github-rest",
+            source_type="repository",
+            external_id="northstar-labs/no-write",
+            display_name="No write",
+        )
+    with pytest.raises(AccessDenied):
+        assign_user_role(
+            rollback_connection,
+            manager_claims,
+            user_id="member-noah",
+            role="admin",
+        )
+    with pytest.raises(AccessDenied):
+        assign_user_role(
+            rollback_connection,
+            manager_claims,
+            user_id="member-noah",
+            role="member",
+            organization_id="cedar",
+            team_id="cedar-platform",
+        )
+    with pytest.raises(AccessDenied):
+        set_member_status(
+            rollback_connection,
+            manager_claims,
+            user_id="member-lee",
+            status="inactive",
+        )
+
+
+def test_database_role_changes_apply_immediately_without_session_role_trust(
+    rollback_connection: Connection,
+) -> None:
+    _add_noah_metric(rollback_connection)
+    claims = _google_claims("member-ava", "ava.patel@example.test")
+    assert {
+        row["source_id"] for row in list_processed_metrics(rollback_connection, claims)
+    } == {"source-north-repo-ava"}
+
+    rollback_connection.execute(
+        text("UPDATE users SET role = 'manager' WHERE id = 'member-ava'")
+    )
+    assert {
+        row["source_id"] for row in list_processed_metrics(rollback_connection, claims)
+    } == {"source-north-repo-ava", "source-north-repo-noah"}
+
+
+def test_sql_injection_like_scope_filters_are_bound_values(
+    rollback_connection: Connection,
+) -> None:
+    claims = _google_claims("member-ava", "ava.patel@example.test")
+    injected = "' OR TRUE --"
+    assert list_processed_metrics(
+        rollback_connection,
+        claims,
+        organization_id=injected,
+        team_id=injected,
+        source_id=injected,
+        assigned_user_id=injected,
+    ) == []
+    assert list_team_aggregates(
+        rollback_connection,
+        claims,
+        organization_id=injected,
+        team_id=injected,
+    ) == []
+
+
+def test_admin_bootstrap_is_confirmed_and_one_time(
+    rollback_connection: Connection,
+) -> None:
+    rollback_connection.execute(
+        text("UPDATE users SET status = 'inactive' WHERE id = 'admin-demo'")
+    )
+    with pytest.raises(ValueError, match="confirmation"):
+        bootstrap_first_admin(
+            rollback_connection,
+            user_id="pending-demo",
+            confirm=False,
+        )
+    bootstrap_first_admin(
+        rollback_connection,
+        user_id="pending-demo",
+        confirm=True,
+    )
+    promoted = rollback_connection.execute(
+        text("SELECT role, status FROM users WHERE id = 'pending-demo'")
+    ).one()
+    assert tuple(promoted) == ("admin", "active")
+    with pytest.raises(ValueError, match="already exists"):
+        bootstrap_first_admin(
+            rollback_connection,
+            user_id="pending-demo",
+            confirm=True,
+        )
+
+
+def test_raw_payload_expiry_keeps_admin_traceability_and_metrics(
+    rollback_connection: Connection,
+) -> None:
+    from app.storage import expire_raw_payloads
+
+    metric_count_before = rollback_connection.execute(
+        text("SELECT count(*) FROM processed_metrics")
+    ).scalar_one()
+    expire_raw_payloads(
+        rollback_connection,
+        expired_at=datetime(2027, 1, 18, tzinfo=timezone.utc),
+    )
+    records = list_raw_records(
+        rollback_connection,
+        _google_claims("admin-demo", "admin@example.test"),
+    )
+    assert records
+    assert all(record["payload"] is None for record in records)
+    metric_count = rollback_connection.execute(
+        text("SELECT count(*) FROM processed_metrics")
+    ).scalar_one()
+    assert metric_count == metric_count_before
 
 
 def test_pipeline_preserves_raw_on_processing_failure_and_continues(

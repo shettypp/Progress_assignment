@@ -1,1 +1,1 @@
-"""Authentication and authorization components (implemented in a later stage)."""
+"""Google OIDC identity, database-backed authorization, and scoped data access."""

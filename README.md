@@ -18,8 +18,10 @@ employee AI adoption.
   added with tests.
 - **Stage 4:** Provider metric processing, idempotent persistence, collection
   orchestration, bounded transient retries, and retention command added.
-- **Not implemented yet:** A scheduler, Google OIDC, authorization enforcement,
-  Streamlit interface, CI/CD, and AWS deployment.
+- **Stage 5:** Native Streamlit Google OIDC sign-in, pending-account
+  provisioning, database-backed roles and tenant-scoped data services added.
+- **Not implemented yet:** The full dashboard, six-hour/daily scheduler,
+  CI/CD, and AWS deployment.
 
 ## Requirements
 
@@ -27,21 +29,14 @@ employee AI adoption.
 - PostgreSQL (the schema uses PostgreSQL JSONB and constraints)
 - Git
 
-The Docker CLI may be used for a local PostgreSQL test service if its engine is
-available. SQLAlchemy Core, Psycopg 3, and pytest are listed in
-`requirements.txt`. Streamlit and Google OIDC dependencies will be added when
-their application components are implemented.
-
-Psycopg uses the system `libpq` client library. Install PostgreSQL client
-tools/server locally and make its library available to Python before connecting.
-On machines whose Windows Application Control blocks SQLAlchemy's compiled
-wheel, the supported pure-Python build can be installed from PowerShell with:
-
-```powershell
-$env:DISABLE_SQLALCHEMY_CEXT = "1"
-.\.venv\Scripts\python.exe -m pip install --force-reinstall --no-deps --no-binary=SQLAlchemy SQLAlchemy
-Remove-Item Env:DISABLE_SQLALCHEMY_CEXT
-```
+The Docker CLI is used for the reproducible Linux/PostgreSQL test run. The
+requirements install SQLAlchemy Core, pytest, Streamlit's supported
+authentication extra, and Psycopg 3. Linux installs `psycopg[binary]` through
+an OS marker, so CI/AWS do not need an after-failure manual install. Windows
+uses Psycopg's pure-Python package and requires a compatible `libpq` client
+library for direct PostgreSQL connections. Do not disable Windows Application
+Control; use the documented disposable Linux test runner if the host blocks
+native database libraries.
 
 ## Local setup (PowerShell)
 
@@ -110,11 +105,79 @@ psql --host localhost --username your_user --dbname team_data_hub `
   -v ON_ERROR_STOP=1 -f sql/001_schema.sql
 psql --host localhost --username your_user --dbname team_data_hub `
   -v ON_ERROR_STOP=1 -f sql/002_seed.sql
+psql --host localhost --username your_user --dbname team_data_hub `
+  -v ON_ERROR_STOP=1 -f sql/003_inactive_users.sql
 ```
 
 Seed values are explicitly synthetic and are not API responses. The SQL files
 are intended for a fresh database; `CREATE TABLE IF NOT EXISTS` and seed
 `ON CONFLICT` clauses make a repeated initial setup safe for these fixtures.
+Migration `003_inactive_users.sql` expands the supported account status to
+include `inactive` while retaining the existing role/scope consistency checks.
+
+## Google sign-in and account approval
+
+The minimal sign-in page uses Streamlit's native `st.login`, `st.user`, and
+`st.logout` OIDC support. The adapter accepts only the configured Google
+issuer, a stable subject, a verified email, and a valid token time window.
+The database stores the Google subject; because there is one configured issuer,
+no separate issuer column is needed. A first sign-in creates a pending account
+with no role or tenant scope. Email domains never grant roles.
+
+1. In Google Cloud Console, create/select a project and configure the OAuth
+   consent screen as **External**. While the app is in Testing, add the
+   intended Admin, Manager, Member, and assessor Google accounts under **Test
+   users**. Each assessor signs in with their own account; never share Google
+   passwords.
+2. Create an OAuth client ID of type **Web application**. Add the exact local
+   authorized redirect URI `http://localhost:8501/oauth2callback`. When
+   deployed, also add `https://<deployed-host>/oauth2callback`.
+3. Copy `.streamlit\secrets.example.toml` to
+   `.streamlit\secrets.toml`. Set the client ID/secret, the matching
+   `redirect_uri`, and a fresh random `cookie_secret`. Keep the real file
+   local; `.gitignore` excludes it. For deployment, provide the same values
+   through the hosting platform's secret store, not source control.
+4. Start the minimal interface with:
+
+   ```powershell
+   $env:DATABASE_URL = "postgresql+psycopg://<user>:<password>@localhost:5432/team_data_hub"
+   .\.venv\Scripts\python.exe -m streamlit run streamlit_app.py
+   ```
+
+5. To bootstrap the first Admin, first sign in once with the intended owner
+   Google account so it is created as pending. Verify there is no active Admin
+   and find the pending account ID using an operator-only PostgreSQL session:
+
+   ```powershell
+   psql --host localhost --username your_user --dbname team_data_hub `
+     -c "SELECT id, email FROM users WHERE status = 'pending' ORDER BY created_at;"
+   psql --host localhost --username your_user --dbname team_data_hub `
+     -c "SELECT count(*) FROM users WHERE role = 'admin' AND status = 'active';"
+   .\.venv\Scripts\python.exe -m app.auth.bootstrap --user-id <pending-user-id> --confirm
+   ```
+
+   The command requires explicit confirmation, takes a PostgreSQL transaction
+   advisory lock, and refuses to run if an active Admin already exists. The
+   Admin can assign subsequent pending assessor accounts to the appropriate
+   role/team in the minimal UI. No password is shared and no bypass login is
+   provided.
+
+Authentication establishes a Google identity; authorization reloads the
+account's current role/status/scope from PostgreSQL for each service operation.
+The permission policy is:
+
+| Role | Scope and permissions |
+|---|---|
+| Admin | Global reads; manage organisations, teams, user roles/status, and sources; raw records and global collection status |
+| Manager | Exactly one organisation/team; team details, aggregates, users, sources, and collection status; can manage ordinary Members only |
+| Member | Team aggregates and detailed metrics/sources assigned to that Member; no raw payloads, user directory, collection status, or writes |
+| Pending/inactive | No protected data access |
+
+These are application-enforced parameterized SQL filters, not PostgreSQL Row
+Level Security. Database credentials with direct SQL access can bypass them;
+restrict database access to the application/operator. Native Google sign-in
+has not been exercised because OAuth credentials and console setup are user
+actions.
 
 ## Tests
 
@@ -133,9 +196,36 @@ $env:TEST_DATABASE_URL = "postgresql+psycopg://user:password@localhost:5432/team
 ```
 
 The placeholder credentials above are examples only. Use local credentials
-only; never commit `.env` or Streamlit secrets. If `TEST_DATABASE_URL` is
-unset, PostgreSQL-specific tests are skipped; SQLite is not used as a
-PostgreSQL integration substitute.
+only; never commit `.env` or Streamlit secrets. If the Windows host cannot
+connect to PostgreSQL because `libpq` is unavailable or blocked, run the full
+test suite using the disposable Linux runner below. This run installs directly
+from `requirements.txt`; the Linux marker supplies Psycopg's binary extra.
+
+```powershell
+$network = "team-data-hub-test"
+$db = "team-data-hub-test-db"
+docker network create $network
+docker run --detach --name $db --network $network `
+  -e POSTGRES_DB=team_data_hub_test `
+  -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+  docker exec $db pg_isready -U postgres -d team_data_hub_test
+  if ($LASTEXITCODE -eq 0) { break }
+  Start-Sleep -Seconds 2
+}
+$mount = "type=bind,source=$($PWD.Path),target=/workspace"
+docker run --rm --network $network --mount $mount --workdir /workspace `
+  -e TEST_DATABASE_URL=postgresql+psycopg://postgres@team-data-hub-test-db:5432/team_data_hub_test `
+  python:3.12-slim sh -c "python -m pip install -r requirements.txt && python -m pip check && python -m pytest -q"
+docker stop $db
+docker rm $db
+docker network rm $network
+```
+
+The PostgreSQL container has no published host port and uses trust
+authentication only on its temporary isolated Docker network. Remove the named
+test container/network if a command is interrupted. PostgreSQL-specific tests
+are never substituted with SQLite.
 
 ## Project layout
 
@@ -144,6 +234,11 @@ PostgreSQL integration substitute.
 - `app/processing/`: Independently testable provider transformations.
 - `app/collect.py`: Six-hour collection orchestration and executable entry point.
 - `app/retention.py`: Executable daily raw-payload cleanup.
+- `app/auth/`: Google identity validation, database-backed access policy,
+  scoped reads/writes, and one-time first-Admin bootstrap.
+- `streamlit_app.py`: Minimal OIDC sign-in and pending-account approval UI;
+  this is not the final dashboard.
+- `.streamlit/secrets.example.toml`: Placeholder-only local OIDC config.
 - `sql/`: Plain PostgreSQL schema, synthetic seed data, and example queries.
 - `tests/`: Mocked provider/processing tests and PostgreSQL integration tests.
 - `docs/architecture.md`: Architecture, relational model, and design notes.

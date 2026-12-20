@@ -43,6 +43,8 @@
 
 ## Assignment scope
 
-- Current completed work includes the database foundation and provider
-  collectors. Do not begin Stage 4 until explicitly requested.
+- Completed work includes the database foundation, provider collectors and
+  processing, collection orchestration, Google OIDC identity handling, and
+  database-backed tenant authorization. Do not begin Stage 6 (the full
+  dashboard) or later stages until explicitly requested.
 - Use PowerShell 5.1-compatible commands and Windows paths for terminal work.
