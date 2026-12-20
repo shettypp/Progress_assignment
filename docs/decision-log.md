@@ -319,3 +319,20 @@ open inputs are recorded in the later Stage 3 decision below.
   Stop on drift, a prior recovery or existing downstream resources. The original
   wrapper discarded the actionable AWS message. Retain a sanitized first
   service error line and suppress raw CLI output and command arguments.
+
+## 2026-12-20 - Stage 8B infrastructure verified
+
+- The owner reported successful recovery. The recovery ledger ends with
+  ready=true, and read-only checks in ap-south-2 confirmed the intended
+  resources. Preserve both ledgers and do not repeat provisioning.
+- One running t3.small in 2a passed system, instance and attached EBS checks.
+  Its 16 GiB gp3 volume is encrypted. IMDSv2 is required, the runtime
+  profile is attached and SSM reported Online and connected.
+- PostgreSQL 17.12 is available on a private Single-AZ db.t4g.micro in 2a,
+  with 20 GiB encrypted gp3, an active managed secret and one-day backups.
+  Both DB subnets are active in the complete subnet group across 2a and 2b.
+  The private table has only a local route. The web group permits public
+  80/443 and database ingress permits 5432 only from that web group.
+- Application deployment remains pending. See [Stage 8C](stage-8c.md).
+  Recheck the non-elastic address before DNS setup. No public address,
+  database endpoint or account-specific resource IDs are recorded here.
