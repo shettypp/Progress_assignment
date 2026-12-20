@@ -336,3 +336,14 @@ open inputs are recorded in the later Stage 3 decision below.
 - Application deployment remains pending. See [Stage 8C](stage-8c.md).
   Recheck the non-elastic address before DNS setup. No public address,
   database endpoint or account-specific resource IDs are recorded here.
+
+## 2026-12-20 - Stage 8C server preparation boundary
+
+- Use SSM on the existing instance only. The DuckDNS A record matched EC2.
+  The node was online and connected. The CLI operator lacked SendCommand
+  access. Use an already authorized Console operator without changing IAM
+  or SSH. Keep the instance-specific script outside Git.
+- Prepare a dedicated non-login service account, /opt/team-data-hub/app and
+  a Python 3.12 virtual environment alongside system Python. Require a
+  successful invocation and host checks before marking installation complete.
+  Defer the release, database, secrets, HTTPS and application services.

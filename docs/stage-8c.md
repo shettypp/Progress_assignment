@@ -1,13 +1,47 @@
 # Stage 8C application deployment plan
 
-Planning only. The owner completed infrastructure recovery. Preserve both
-local ledgers. Do not repeat provisioning. The steps below require separate
-deployment approval.
+## Server preparation only
+
+The DuckDNS A record matched the EC2 public address. Systems Manager
+reported the approved Amazon Linux 2023 node online and connected.
+The owner confirmed Google client creation, callback registration and
+test-user setup. No OAuth configuration or database work belongs here.
+
+Use the existing authorized SSM Console session in ap-south-2. The project
+CLI user can inspect connectivity but received AccessDeniedException on
+SendCommand. A connected agent alone does not authorize commands.
+
+1. Compare the instance ID to the run-instances result in the ignored
+   recovery ledger. In [Systems Manager Run Command](https://docs.aws.amazon.com/systems-manager/latest/userguide/running-commands-console.html)
+   choose Run command, AWS-RunShellScript and manual instance selection.
+   Target only the verified host. Do not target all tagged nodes.
+2. Paste the full local secrets/stage-8b/prepare-host.sh into Commands.
+   That ignored copy is rendered for this host. To recreate it, copy
+   [the template](../scripts/prepare-host.sh) locally, replace
+   EXPECTED_INSTANCE_ID with the verified instance ID and use LF line endings.
+   Leave optional output destinations and notifications disabled. No credentials
+   or environment values are needed.
+3. Run once. Check the invocation status and stdout. Require Success, Python
+   3.12 in /opt/team-data-hub/.venv, a successful pip check, the PostgreSQL
+   client version, the non-root team-data-hub identity and the final
+   "Stage 8C host checks passed" marker. On failure inspect the failing check
+   before retrying. Never remove unexpected directories to force a retry.
+
+The script checks the instance ID with IMDSv2 and leaves system Python
+unchanged. It creates a non-login account with home /var/lib/team-data-hub.
+The root-owned /opt/team-data-hub contains app and .venv owned by the service
+user. The PostgreSQL package is client-only. The pip check covers the base
+environment. Application dependencies and code come in the release step.
+
+## Later application deployment
+
+The following steps require separate approval. Preserve both recovery ledgers.
+Do not repeat infrastructure provisioning.
 
 1. **Access and release.** Confirm an authorized operator can start an SSM
    session and a database administrator can access the RDS-managed credential.
    Keep SSH closed. Transfer a CI-passing commit without Git credentials or
-   local secrets. Use a dedicated unprivileged Linux user and a Python 3.12
+   local secrets. Use the prepared service account and Python 3.12
    virtual environment. Install requirements.txt and run pip check.
 2. **Database.** From EC2 verify PostgreSQL connectivity on 5432 with the
    actual RDS DNS endpoint, AWS CA bundle and sslmode=verify-full. Confirm
@@ -16,12 +50,12 @@ deployment approval.
    users. Never run 002_seed.sql. Create the real organization and team.
    Grant a separate non-owner login only required schema usage and table
    access. Keep owner credentials out of application services.
-3. **Hostname and identity.** Reserve a controlled DuckDNS label, point its A
-   record at the current EC2 public IPv4 and check public resolution. Keep the
+3. **Hostname and identity.** Recheck the existing DuckDNS A record against
+   the current EC2 address. Keep the
    DuckDNS token off the host for manual updates. Recheck the address after
-   stop/start. Register https://YOUR-LABEL.duckdns.org/oauth2callback exactly
-   in the Google Web client and Streamlit. Confirm Google accepts the hostname
-   and authorize test users if the consent screen is in Testing.
+   stop/start. Match Streamlit to the registered Google client
+   callback https://YOUR-LABEL.duckdns.org/oauth2callback and confirm
+   the test-user list before sign-in.
 4. **Configuration.** An administrator stores Standard SecureStrings under
    /team-data-hub/ named database-url and streamlit-auth, with github-token
    optional for collection. Use a postgresql+psycopg URL with verified TLS.

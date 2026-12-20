@@ -372,3 +372,16 @@
 - Drafted the Stage 8C plan. The local provisioning, dashboard and processing
   suites passed 89 tests. GitHub main matched the parent of the local recovery
   commit before publication.
+
+## 2026-12-20 - Stage 8C server preparation attempt
+
+- Verified DNS, EC2 identity and SSM Online/connected. A PowerShell quoting
+  error prevented the first read-only host probe. Retried with an ignored
+  JSON file. The base profile received AccessDeniedException on SendCommand.
+  Stopped the stalled provisioning-profile probe. That role's reviewed
+  policy has no SendCommand grant. No IAM or network changes were made.
+- Prepared a guarded Amazon Linux 2023 SSM script. The wrapper and embedded
+  Bash syntax checks passed. The ignored local copy matches the recovery
+  instance ID. SSM showed no invocations at verification time. Installation
+  and host-side validation remain pending an authorized Console run.
+  OAuth registration is owner-reported. No credentials were read.
