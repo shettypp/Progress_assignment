@@ -274,3 +274,15 @@ open inputs are recorded in the later Stage 3 decision below.
   17 service and require the test URL because the fixture skips when it is absent.
 - Scan full Git history with redacted Gitleaks output. Install pip-audit
   separately so the audit covers the exact project environment tested.
+
+## 2026-12-20 - Stage 8A planning
+
+- Reuse one public subnet and plan two private DB subnets. Keep temporary
+  provisioning, runtime and branch-bound deployment permissions separate.
+  Load only provider definitions from the demo seed to preserve admin bootstrap.
+
+## Stage 8B preparation
+
+- Use an MFA role profile, RDS-managed master secret and separately controlled
+  app parameters. Default to read-only checks and preserve a partial-run ledger.
+  See docs/stage-8b.md for the updated IAM setup and teardown.

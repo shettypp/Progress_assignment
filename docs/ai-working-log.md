@@ -310,3 +310,17 @@
 - Compilation and pip check passed. Local pytest passed 84 tests and skipped
   25 PostgreSQL tests with the test URL unset. GitHub Actions, PostgreSQL,
   Gitleaks and pip-audit execution await the manual push.
+
+## 2026-12-20 - Stage 8A preflight
+
+- Read-only CLI inventory confirmed both instance offerings after connectivity
+  retries. IAM and DNS inventories were restricted. Used public regional CSVs
+  after Pricing API denial. Prepared local policy drafts only. No resources,
+  deployments or policy attachments were made.
+
+## Stage 8B preparation
+
+- Verified user, subnet and image with read-only CLI and rendered ignored JSON.
+  Windows denied the default pytest temp folder. A fresh ignored workspace
+  temp folder resolved it. Six offline tests passed and 39 simulated requests
+  matched local CLI model fields. No cloud writes or live DB tests.
