@@ -413,3 +413,13 @@
   line endings in the local harness. Eight simulated flows passed including
   resume, pause and failure gates. No live service or IAM changes. OAuth
   parameter creation, login, jobs and public verification remain pending.
+
+### Stage 8C check failure at fd695de
+
+- Traced finish through OAuth validation, DNS and check. Confirmed the
+  wrapper discarded the distinction between parameter, URL and database
+  failures. The operator reports both SecureStrings exist.
+- Added sanitized validation labels and a diagnostic mode. Compilation
+  and 30 deployment tests passed, including malformed port redaction,
+  database checks and suppression of log writes. No remote execution.
+  Await the fixed diagnostic label before proposing a production fix.

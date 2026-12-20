@@ -9,6 +9,7 @@ import tomllib
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 ROOT = PurePosixPath("/opt/team-data-hub")
 REGION = "ap-south-2"
@@ -22,21 +23,37 @@ def aws(*args):
     ).stdout
 
 
+class ValidationError(ValueError):
+    """Only fixed, non-sensitive codes may reach the operator."""
+
+
+def require(valid, code):
+    if not valid:
+        raise ValidationError(code)
+
+
 def parameter(name):
     item = json.loads(aws("ssm", "get-parameter", "--with-decryption",
                           "--name", "/team-data-hub/" + name))["Parameter"]
-    if item["Type"] != "SecureString" or not item["Value"].strip():
-        raise ValueError("Invalid parameter")
+    require(item["Type"] == "SecureString", "PARAMETER_TYPE")
+    require(item["Value"].strip(), "PARAMETER_EMPTY")
     return item["Value"].strip()
 
 
 def validate_url(value):
-    url = make_url(value)
-    if not (url.drivername == "postgresql+psycopg" and url.username == "tdh_app"
-            and url.password and url.database == "team_data_hub" and url.port == 5432
-            and url.host.endswith(".ap-south-2.rds.amazonaws.com")
-            and dict(url.query) == {"sslmode": "verify-full", "sslrootcert": str(ROOT / "rds.pem")}):
-        raise ValueError("Invalid database settings")
+    try:
+        url = make_url(value)
+    except (ArgumentError, ValueError):
+        raise ValidationError("URL_PARSE_OR_PORT") from None
+    require(url.drivername == "postgresql+psycopg", "URL_DRIVER")
+    require(url.username == "tdh_app", "URL_LOGIN")
+    require(url.password, "URL_PASSWORD_MISSING")
+    require(url.database == "team_data_hub", "URL_DATABASE")
+    require(url.port == 5432, "URL_PORT")
+    require(url.host and url.host.endswith(".ap-south-2.rds.amazonaws.com"), "URL_HOST")
+    require(url.query.get("sslmode") == "verify-full", "URL_SSLMODE")
+    require(url.query.get("sslrootcert") == str(ROOT / "rds.pem"), "URL_CA_PATH")
+    require(len(url.query) == 2, "URL_EXTRA_OPTIONS")
     return url
 
 
@@ -80,7 +97,41 @@ def confirm_admin(db, email):
     bootstrap_first_admin(db, user_id=account.id, confirm=True)
 
 
+def preflight(diagnostic):
+    stage = "PARAMETER_READ"
+    try:
+        value = parameter("database-url")
+        stage = "URL_PARSE"
+        url = validate_url(value)
+        stage = "ENGINE_SETUP"
+        engine = create_engine(url, connect_args={"connect_timeout": 8})
+        stage = "DB_CONNECT"
+        with engine.connect() as db:
+            stage = "DB_QUERY"
+            row = db.execute(text("""
+                SELECT current_user, ssl, (SELECT count(*) FROM providers),
+                       has_schema_privilege(current_user, 'public', 'CREATE')
+                FROM pg_stat_ssl WHERE pid=pg_backend_pid()
+            """)).one()
+            require(row[0] == "tdh_app", "DB_LOGIN")
+            require(row[1] is True, "DB_TLS")
+            require(row[2] == 3, "DB_PROVIDER_COUNT")
+            require(row[3] is False, "DB_SCHEMA_CREATE")
+        if diagnostic:
+            print("DB_CHECK_PASSED")
+        else:
+            stage = "CLOUDWATCH"
+            event("check", "passed")
+        return 0
+    except ValidationError as exc:
+        sys.exit(f"check failed [{exc}]")
+    except Exception:
+        sys.exit(f"check failed [{stage}]")
+
+
 def run(job):
+    if job in {"check", "diagnose"}:
+        return preflight(job == "diagnose")
     if job == "oauth":
         oauth_config(sys.argv[2])
         return 0
@@ -97,18 +148,6 @@ def run(job):
                 if not db.execute(text("SELECT EXISTS (SELECT FROM tracked_sources s "
                                        "WHERE s.is_active " + condition + ")")).scalar_one():
                     sys.exit("No active source or recent metrics. Timers left unchanged.")
-        return 0
-    if job == "check":
-        engine = create_engine(url, connect_args={"connect_timeout": 8})
-        with engine.connect() as db:
-            row = db.execute(text("""
-                SELECT current_user, ssl, (SELECT count(*) FROM providers),
-                       has_schema_privilege(current_user, 'public', 'CREATE')
-                FROM pg_stat_ssl WHERE pid=pg_backend_pid()
-            """)).one()
-            if tuple(row) != ("tdh_app", True, 3, False):
-                raise ValueError("Database preflight failed")
-        event(job, "passed")
         return 0
     if job == "web":
         config = oauth_config(os.environ["SITE"])
@@ -140,7 +179,7 @@ def run(job):
 if __name__ == "__main__":
     os.umask(0o077)
     job = sys.argv[1]
-    if job not in {"web", "check", "bootstrap", "collect", "retention",
+    if job not in {"web", "check", "diagnose", "bootstrap", "collect", "retention",
                    "oauth", "admin-email", "sources", "metrics"}:
         sys.exit("Unknown task")
     try:

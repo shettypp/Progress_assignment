@@ -115,3 +115,71 @@ def test_stop_before_timers(monkeypatch, job):
                         lambda *a, **kw: SimpleNamespace(begin=lambda: nullcontext(db)))
     with pytest.raises(SystemExit, match="Timers left unchanged"):
         runtime.run(job)
+
+
+@pytest.mark.parametrize("old,new,code", [
+    ("postgresql+psycopg", "postgresql", "URL_DRIVER"),
+    ("tdh_app", "other", "URL_LOGIN"),
+    ("example@", "@", "URL_PASSWORD_MISSING"),
+    ("team_data_hub", "other", "URL_DATABASE"),
+    ("5432", "123", "URL_PORT"),
+    ("5432", "private-marker", "URL_PARSE_OR_PORT"),
+    ("amazonaws.com", "invalid", "URL_HOST"),
+    ("verify-full", "require", "URL_SSLMODE"),
+    ("rds.pem", "other", "URL_CA_PATH"),
+    ("rds.pem", "rds.pem&host=other", "URL_EXTRA_OPTIONS"),
+])
+def test_safe_url_failure(monkeypatch, capsys, old, new, code):
+    monkeypatch.setattr(runtime, "parameter", lambda _: URL.replace(old, new))
+    with pytest.raises(SystemExit) as error:
+        runtime.run("check")
+    assert str(error.value) == f"check failed [{code}]"
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("kind,value,code", [
+    ("String", "private-marker", "PARAMETER_TYPE"),
+    ("SecureString", " ", "PARAMETER_EMPTY"),
+])
+def test_parameter_labels(monkeypatch, kind, value, code):
+    monkeypatch.setattr(runtime, "aws", lambda *args: json.dumps(
+        {"Parameter": {"Type": kind, "Value": value}}))
+    with pytest.raises(SystemExit) as error:
+        runtime.run("diagnose")
+    assert str(error.value) == f"check failed [{code}]"
+
+
+@pytest.mark.parametrize("row,code", [
+    (("other", True, 3, False), "DB_LOGIN"),
+    (("tdh_app", False, 3, False), "DB_TLS"),
+    (("tdh_app", True, 2, False), "DB_PROVIDER_COUNT"),
+    (("tdh_app", True, 3, True), "DB_SCHEMA_CREATE"),
+    (("tdh_app", True, 3, False), None),
+])
+def test_read_only_diagnosis(monkeypatch, capsys, row, code):
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(runtime, "parameter", lambda _: URL)
+    monkeypatch.setattr(runtime, "event", lambda *a: pytest.fail("CloudWatch write"))
+    db = SimpleNamespace(execute=lambda sql: SimpleNamespace(one=lambda: row))
+    monkeypatch.setattr(runtime, "create_engine",
+                        lambda *a, **kw: SimpleNamespace(connect=lambda: nullcontext(db)))
+    if code:
+        with pytest.raises(SystemExit) as error:
+            runtime.run("diagnose")
+        assert str(error.value) == f"check failed [{code}]"
+    else:
+        assert runtime.run("diagnose") == 0
+        assert capsys.readouterr().out == "DB_CHECK_PASSED\n"
+
+
+def test_untrusted_exception_is_hidden(monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise ValueError("private-marker " + URL)
+
+    monkeypatch.setattr(runtime, "parameter", lambda _: URL)
+    monkeypatch.setattr(runtime, "create_engine", fail)
+    with pytest.raises(SystemExit) as error:
+        runtime.run("check")
+    assert str(error.value) == "check failed [ENGINE_SETUP]"
+    assert capsys.readouterr() == ("", "")

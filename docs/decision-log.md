@@ -372,3 +372,13 @@ open inputs are recorded in the later Stage 3 decision below.
 - Validate OAuth before starting services. Confirm the exact Google email
   twice and use the existing locked bootstrap. Keep Manager source setup
   interactive. Gate timers on successful jobs and recent processed data.
+
+### Stage 8C database check diagnosis
+
+- The operator reported a successful fast-forward to fd695de and correct
+  DNS followed by a generic check ValueError. Existing SecureStrings alone
+  do not verify the parsed configuration or PostgreSQL session. The failing
+  condition remains unknown. Keep TLS, IAM and database state unchanged.
+- Split the combined validations into fixed codes. The diagnostic runs
+  only the database checks and skips CloudWatch writes. Normal checks
+  still require log delivery. Never forward library exception text.
