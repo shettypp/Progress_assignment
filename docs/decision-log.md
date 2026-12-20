@@ -416,3 +416,22 @@ open inputs are recorded in the later Stage 3 decision below.
   existing roles. No additional access or long-lived credentials.
 - CI passed at 15247f6 but CD skipped. Require an executed deployment,
   matching SHA receipt, SSM success and live checks before sign-off.
+
+## 20 December 2026 | Delivery confirmed and submission review
+
+This closing record supersedes earlier planning assumptions. Questions above
+were explored with AI and the operator. No hiring-team response is assumed.
+
+| Decision question | Final choice and consequence |
+|---|---|
+| What can we claim? | Three independent public providers support repository and ecosystem comparisons. Individual AI adoption would require consented first-party evidence. Staleness warnings help prevent decisions on missing updates. |
+| Who owns access? | Google verifies identity. Admin approves global or scoped access, Manager owns one team and Member has assigned detail and team aggregates. Pending access defaults to denial. Service checks avoid a second policy stack, at the cost of relying on every query to enforce scope. |
+| What should one person operate? | One Streamlit codebase and systemd jobs share managed PostgreSQL. JSONB preserves input, relational metrics support joins, and six-hour slots bound duplicate observations. Expire raw payloads after 30 days. A single host and Single-AZ database trade availability for cost and simplicity. |
+| How is delivery proven? | After Console activation, CI #10 attempt 2 succeeded and CD #3 executed for 92065e6. Independently matched its SHA to the CloudWatch receipt, SSM Success and HTTPS 200. The deploy job took 24 seconds. See [evaluation](evaluation.md). |
+| What remains uncertain? | Plan around 3,000 registrations and 10 concurrent sessions. See [cost and maintenance](operations.md). Load, restore, assessor access, live Member and timer-triggered execution are unverified. Confirm a budget alert in Console because ViewBudget was denied. |
+
+The final local run passed 164 tests and skipped 25 PostgreSQL cases. Initial
+unscoped discovery hit an unreadable ignored validator directory. Scoping
+discovery to tests fixed collection. The separate CI database step passed.
+Submission includes the [camera script and checklist](submission.md). Part B
+is reserved for a change request from the hiring team.

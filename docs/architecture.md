@@ -6,9 +6,9 @@ The project is a modular monolith: one Python application with clear,
 independently testable boundaries. Provider request clients, raw storage,
 provider-specific processing, collection orchestration, retention cleanup,
 Google OIDC identity handling, database-backed authorization, and scoped
-service functions are implemented. The Streamlit UI is currently only a
-sign-in and pending-account approval interface; the dashboard, scheduler,
-CI/CD, and deployment remain future work.
+service functions are implemented. The role-based Streamlit dashboard runs on EC2 behind Caddy.
+See the [deployment diagram](../README.md#architecture-and-data-model)
+and [operations guide](operations.md).
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,7 @@ flowchart LR
         Auth[Google OIDC identity]
         Policy[Role and tenant policy]
         DataAccess[Scoped SQL data access]
-        UI[Minimal Streamlit sign-in]
+        UI[Streamlit dashboard]
         DBConfig[SQLAlchemy Core database access]
 
         Orchestrator --> Collectors
@@ -112,7 +112,7 @@ Transient connection errors and selected HTTP responses (408, 429, 500, 502,
 reset is honored when it is within a 60-second in-process wait budget; longer
 delays are deferred to a later scheduled run, never retried early. Permanent
 client errors are not retried. Requests time out after 15 seconds. The
-deployed scheduler is not implemented; deployment should invoke collection
+deployed systemd timers schedule collection
 every six hours and retention cleanup daily.
 
 Provider transformations validate required counts as nonnegative integers;
@@ -204,7 +204,7 @@ exists, and promotes only an unscoped pending row. It has no default account,
 email-domain rule, or unauthenticated application bypass. Subsequent
 Admin/Manager/Member assessor accounts sign in with their own Google accounts
 and receive database roles through the Admin interface; no Google passwords
-are shared. OAuth client setup and live Google sign-in remain operator tasks.
+are shared. The operator confirmed live Google sign-in. Assessor access is unverified.
 
 The role services and identity adapter are tested with mocked verified claims
 and a real PostgreSQL database. These tests establish application filtering
@@ -257,12 +257,6 @@ files make database changes straightforward to discuss in an interview.
 Migration 003 is the only Stage 5 schema change and adds the explicit inactive
 account state.
 
-`app/db.py` reads `DATABASE_URL`; credentials are not hardcoded. The commands
-emit JSON summaries/log events suitable for collection by a future CloudWatch
-log driver, but there is no CloudWatch integration or scheduler yet. Linux
-installs `psycopg[binary]` through the platform marker in `requirements.txt`;
-Windows uses pure Psycopg and needs a compatible `libpq` for direct database
-connections. If host policy blocks native libraries, the documented Docker
-Linux runner installs the same manifest and exercises real PostgreSQL.
-Google Cloud credentials, the full dashboard, GitHub Actions, and AWS
-infrastructure remain deferred.
+`app/db.py` reads DATABASE_URL. The deployment wrapper resolves SecureStrings
+and publishes selected numeric summaries to CloudWatch. GitHub Actions deploys
+approved main revisions using OIDC and a fixed SSM document. See [verification](evaluation.md).

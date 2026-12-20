@@ -1,27 +1,46 @@
 # Team Data Hub
 
-**Progress Software take-home assignment**
-Author: Prajna
+[Open the live dashboard](https://team-data-hub-prajna.duckdns.org) | [Evaluation](docs/evaluation.md) | [Operations and cost](docs/operations.md) | [Demo and submission](docs/submission.md) | [One-page AI log](docs/ai-working-log.pdf) | [Text](docs/ai-working-log.md)
 
-An AI Adoption & Engineering Activity Hub designed to combine GitHub REST API,
-PyPI Stats, and Hacker News Algolia ecosystem signals. Package downloads and
-news engagement are ecosystem signals; they are not evidence of actual
-employee AI adoption.
+Progress Software take-home by Prajna. An engineering team can track a public repository, package and discussion topic together. Use history and freshness to judge whether an observed change deserves investigation. Stars, downloads and discussion measure public activity. They cannot demonstrate employee AI adoption or productivity.
 
-## Stage status
+**Access.** Sign in with your own Google account. During OAuth testing the operator must first add you to the test audience. A first login remains pending until an Admin approves it. No shared credentials. Live Admin and Manager flows were exercised. Live Member and assessor access and a timer-triggered run remain unverified.
 
-- **Stage 1:** Workspace initialized.
-- **Stage 2:** PostgreSQL schema, synthetic seed data, SQL examples, database
-  configuration, tests, and architecture documentation established.
-- **Stage 3:** GitHub, PyPI Stats, and Hacker News Algolia request clients,
-  parameterized raw JSON storage, retry idempotency, and 30-day payload expiry
-  added with tests.
-- **Stage 4:** Provider metric processing, idempotent persistence, collection
-  orchestration, bounded transient retries, and retention command added.
-- **Stage 5:** Native Streamlit Google OIDC sign-in, pending-account
-  provisioning, database-backed roles and tenant-scoped data services added.
-- **Stage 6:** Role-based Streamlit dashboard with history and freshness warnings.
-- **Stage 7:** GitHub Actions CI configured. Scheduling and deployment remain pending.
+## Architecture and data model
+
+```mermaid
+flowchart LR
+  User[Browser] -->|HTTPS| Proxy[Caddy on EC2]
+  Proxy -->|loopback| UI[Streamlit]
+  UI <--> Google[Google OIDC]
+  UI --> Policy[Role and tenant checks]
+  Policy --> DB[(Private RDS PostgreSQL 17)]
+  Timer[systemd timers] --> Jobs[Collection and retention on EC2]
+  Jobs --> APIs[GitHub / PyPI Stats / HN Algolia]
+  Jobs -->|Raw JSON and metrics| DB
+  Store[SSM SecureString] --> UI
+  Store --> Jobs
+  Jobs --> CW[CloudWatch]
+  Actions[GitHub CI then CD] -->|OIDC| Command[Fixed SSM document]
+  Command -->|Checked release| UI
+  Command -->|Deployment receipt| CW
+```
+
+One Python codebase runs the web service and short-lived jobs. PostgreSQL keeps tenant checks, raw provenance and time series in one transaction-capable store. A single host keeps operation simple but creates a failure domain.
+
+- **Identity** - `organizations` contain `teams`. Active scoped `users` belong to a matching organisation and team. Pending users have no scope. Admin access is global.
+- **Inputs** - each team links `tracked_sources` to `providers`, optionally assigning a Member. Each attempt has a `collection_runs` row.
+- **Evidence** - `raw_data` links the source and run. `processed_metrics` references the raw row and is unique by source, metric and observation time. Composite keys guard tenant consistency. [Schema](sql/001_schema.sql) | [Design and indexes](docs/architecture.md).
+
+## Production and delivery
+
+[CI](.github/workflows/ci.yml) tests every push and PR. [CD](.github/workflows/cd.yml) accepts successful main pushes and assumes a narrow AWS role through OIDC. The locked SSM command checks the current SHA and CI, pauses timers, verifies database and HTTPS health and restores the preceding revision on failed rollout. Dependency, SQL and unit changes require separate review. No production seed or database initialization runs during CD.
+
+[Host setup](docs/stage-8c.md) | [First release](docs/stage-8c-release.md) | [Console activation and rollback](docs/stage-8d.md) | [Decisions](docs/decision-log.md). For an existing deployment skip first-time setup. The first verified automatic delivery was [CD #3](https://github.com/shettypp/Progress_assignment/actions/runs/50655073044).
+
+**Sizing.** At 3,000 registrations, 300 daily users, 10 concurrent sessions and 20 active sources, budget about USD 49.41/month before tax and credits. This is a low-traffic planning case. Capacity has not been load-tested. See [assumptions and limitations](docs/operations.md).
+
+**Index choices.** Use unique OIDC subject lookup for login, team/provider plus run time for freshness, and organisation/team/time for chart reads. Unique source/metric/time enforces retry safety. Review plans before adding JSONB indexes because the UI reads processed columns. See [example joins and aggregates](sql/example_queries.sql).
 
 ## Requirements
 
@@ -81,8 +100,7 @@ stories retrieved by the bounded search request, not all matching stories;
 Algolia's `nbHits` may be approximate. None of these metrics proves that an
 employee adopted or used an AI tool.
 
-The deployed scheduler is deferred. At deployment, invoke collection every six
-hours and retention cleanup once daily. The modules can be run manually with
+Production systemd timers schedule collection every six hours and retention daily. The modules can be run manually with
 these PowerShell commands after setting `DATABASE_URL`:
 
 ```powershell
@@ -97,8 +115,22 @@ outcome, and safe error category; tokens, connection strings, and raw payloads
 are not logged. Retention expires payload JSON older than 30 days while
 preserving traceability metadata and processed metric foreign keys.
 
-Run the schema and fictional seed fixtures against a newly created local
-database:
+Create an empty local database named `team_data_hub` with PostgreSQL 17 and
+replace `your_user` with its owner. Choose **one** setup path.
+
+**Interactive Google login** requires a clean database without a seeded Admin.
+Run the following once, then follow Google sign-in below. The two inserts
+create local tenant scope so the Admin can approve a Manager. Use a second
+Google identity as Manager to add sources before running collection.
+
+```powershell
+psql -h localhost -U your_user -d team_data_hub -v ON_ERROR_STOP=1 -f sql/initialize_production.sql
+psql -h localhost -U your_user -d team_data_hub -v ON_ERROR_STOP=1 -c "INSERT INTO organizations(id,name) VALUES ('local','Local demo'); INSERT INTO teams(id,organization_id,name,slug) VALUES ('local-team','local','Engineering','engineering');"
+```
+
+**Synthetic SQL exploration** uses a separate fresh local database instead.
+The seeded Admin has a fictional subject and blocks first-Admin bootstrap.
+Never run this path in production.
 
 ```powershell
 psql --host localhost --username your_user --dbname team_data_hub `
@@ -137,7 +169,7 @@ with no role or tenant scope. Email domains never grant roles.
    `redirect_uri`, and a fresh random `cookie_secret`. Keep the real file
    local; `.gitignore` excludes it. For deployment, provide the same values
    through the hosting platform's secret store, not source control.
-4. Start the minimal interface with:
+4. Start the dashboard with:
 
    ```powershell
    $env:DATABASE_URL = "postgresql+psycopg://<user>:<password>@localhost:5432/team_data_hub"
@@ -159,7 +191,7 @@ with no role or tenant scope. Email domains never grant roles.
    The command requires explicit confirmation, takes a PostgreSQL transaction
    advisory lock, and refuses to run if an active Admin already exists. The
    Admin can assign subsequent pending assessor accounts to the appropriate
-   role/team in the minimal UI. No password is shared and no bypass login is
+   role/team in the dashboard. No password is shared and no bypass login is
    provided.
 
 Authentication establishes a Google identity; authorization reloads the
@@ -175,9 +207,9 @@ The permission policy is:
 
 These are application-enforced parameterized SQL filters, not PostgreSQL Row
 Level Security. Database credentials with direct SQL access can bypass them;
-restrict database access to the application/operator. Native Google sign-in
-has not been exercised because OAuth credentials and console setup are user
-actions.
+restrict database access to the application/operator. The operator verified Google login in production.
+The role table describes service capabilities. The production UI exposes a subset,
+and creating organisations or teams requires the database operator.
 
 ## Continuous integration
 
@@ -186,7 +218,7 @@ on Ubuntu with Python 3.12 and a temporary PostgreSQL 17 service. It scans Git
 history with Gitleaks, checks dependencies with `pip check`, compiles Python,
 runs the full pytest suite including tenant isolation, and audits the installed
 packages with `pip-audit`. Failures block success. No repository secrets are
-required. Stage 8 can depend on `checks` using `needs: checks`.
+required. CD runs separately on successful main push workflow completion.
 
 ## Tests
 
@@ -199,7 +231,7 @@ substituted with SQLite.
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql+psycopg://user:password@localhost:5432/team_data_hub_test"
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest tests -q
 .\.venv\Scripts\python.exe -m compileall -q app tests
 .\.venv\Scripts\python.exe -m pip check
 ```
@@ -225,7 +257,7 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
 $mount = "type=bind,source=$($PWD.Path),target=/workspace"
 docker run --rm --network $network --mount $mount --workdir /workspace `
   -e TEST_DATABASE_URL=postgresql+psycopg://postgres@team-data-hub-test-db:5432/team_data_hub_test `
-  python:3.12-slim sh -c "python -m pip install -r requirements.txt && python -m pip check && python -m pytest -q"
+  python:3.12-slim sh -c "python -m pip install -r requirements.txt && python -m pip check && python -m pytest tests -q"
 docker stop $db
 docker rm $db
 docker network rm $network
