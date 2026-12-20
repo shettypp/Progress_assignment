@@ -1,0 +1,93 @@
+schemaVersion: '2.2'
+description: Deploy only the current successful main revision of Team Data Hub
+parameters:
+  Revision:
+    type: String
+    interpolationType: ENV_VAR
+    allowedPattern: '^[a-f0-9]{40}$'
+  Run:
+    type: String
+    interpolationType: ENV_VAR
+    allowedPattern: '^[0-9]{1,30}$'
+mainSteps:
+  - action: aws:runShellScript
+    name: release
+    inputs:
+      timeoutSeconds: '420'
+      runCommand:
+        - |
+          exec /bin/bash <<'RELEASE'
+          set -euo pipefail
+          export AWS_DEFAULT_REGION=ap-south-2 AWS_MAX_ATTEMPTS=2 AWS_PAGER=""
+          export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+          exec 9>/run/team-data-hub-deploy.lock
+          flock -n 9
+          sha=$SSM_Revision
+          run=$SSM_Run
+          [[ $sha =~ ^[a-f0-9]{40}$ && $run =~ ^[0-9]{1,30}$ ]]
+          cd /opt/team-data-hub/app
+          [[ $(stat -c %u .) == 0 && -z $(git status --porcelain) ]]
+          old=$(git rev-parse HEAD)
+          timers=(tdh-collect.timer tdh-retention.timer)
+          paused=no
+          changed=no
+          receipt() {
+              aws logs put-log-events --log-group-name /team-data-hub/app --log-stream-name host-deploy \
+                --log-events "timestamp=$(date +%s%3N),message=$run:$sha:$1" >/dev/null
+          }
+          site=$(awk 'NR==1 {print $1}' /etc/tdh-Caddyfile)
+          [[ $site =~ ^[a-z0-9-]+\.duckdns\.org$ ]]
+          healthy() {
+              for i in {1..15}; do
+                  if systemctl is-active --quiet tdh-web && systemctl is-active --quiet tdh-caddy &&
+                     [[ $(curl -fsS --max-time 4 http://127.0.0.1:8501/_stcore/health) == ok ]] &&
+                     [[ $(curl -fsS --max-time 5 --resolve "$site:443:127.0.0.1" "https://$site/_stcore/health") == ok ]]; then
+                      return 0
+                  fi
+                  sleep 2
+              done
+              return 1
+          }
+          finish() {
+              rc=$?
+              trap - EXIT
+              set +e
+              if [[ $changed == yes ]]; then
+                  echo "Restoring $old"
+                  git checkout --detach "$old" && systemctl reset-failed tdh-web &&
+                    systemctl restart tdh-web && healthy || echo "Manual recovery required"
+              fi
+              if [[ $paused == yes ]]; then systemctl start "${timers[@]}"; fi
+              if (( rc )); then receipt failed; else receipt success || exit 1; fi
+              exit "$rc"
+          }
+          aws logs create-log-stream --log-group-name /team-data-hub/app --log-stream-name host-deploy 2>/dev/null || receipt starting
+          trap finish EXIT
+          repo=shettypp/Progress_assignment
+          timeout 60 git fetch --no-tags "https://github.com/$repo.git" refs/heads/main
+          [[ $(git rev-parse FETCH_HEAD) == "$sha" ]]
+          curl -fsS --max-time 15 "https://api.github.com/repos/$repo/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$sha&per_page=1" |
+          python3.12 -c 'import json,sys
+          runs=json.load(sys.stdin)["workflow_runs"]
+          if not runs or runs[0]["head_sha"] != sys.argv[1] or runs[0]["conclusion"] != "success":
+              sys.exit("CI gate failed")' "$sha"
+          git diff --quiet "$old" "$sha" -- requirements.txt sql .streamlit 'deploy/*.service' 'deploy/*.timer'
+          for timer in "${timers[@]}"; do systemctl is-active --quiet "$timer"; done
+          paused=yes
+          systemctl stop "${timers[@]}"
+          for job in collect retention; do
+              [[ $(systemctl show -p ActiveState --value "tdh-job@$job.service") == inactive ]]
+          done
+          echo "Previous $old"
+          git checkout --detach "$sha"
+          changed=yes
+          runuser -u team-data-hub -- env -i PATH="$PATH" HOME=/var/lib/team-data-hub \
+            /opt/team-data-hub/.venv/bin/python -m deploy.runtime check
+          systemctl restart tdh-web
+          healthy
+          systemctl start "${timers[@]}"
+          for timer in "${timers[@]}"; do systemctl is-active --quiet "$timer"; done
+          paused=no
+          changed=no
+          echo "Healthy $sha"
+          RELEASE

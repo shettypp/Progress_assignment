@@ -29,9 +29,9 @@
     {
       "Effect": "Allow",
       "Action": [
-        "ssm:GetCommandInvocation"
+        "logs:GetLogEvents"
       ],
-      "Resource": "*",
+      "Resource": "arn:aws:logs:ap-south-2:ACCOUNT_ID:log-group:/team-data-hub/app:log-stream:host-deploy",
       "Condition": {
         "StringEquals": {
           "aws:RequestedRegion": "ap-south-2"

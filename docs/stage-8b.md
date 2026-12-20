@@ -99,7 +99,7 @@ access, actual capacity or all quotas. Stop here for Stage 8B.
 | provision-services | Pinned AMI, subnet, profile, tagged web group, encrypted disks, IMDSv2, private encrypted DB and managed master password. Removed Parameter Store writes. Added log tagging. |
 | operator | MFA for starting sessions and document access check. Reserve for temporary user access with MFA-backed session credentials and actual instance ID. Treat as privileged. |
 | github-trust | Future only. Verify exact immutable or legacy main subject, account provider and audience. No wildcard. |
-| github-deploy | Future only. Requires the actual instance ID, project tag and fixed reviewed document. Invocation status has regional visibility. |
+| github-deploy | Future only. Requires the actual instance ID, project tag and fixed reviewed document. Stage 8D reads only host-deploy receipts. |
 
 Use a separate administrator for later Standard SecureString creation,
 including the app DB URL, Streamlit auth TOML and optional collector token.

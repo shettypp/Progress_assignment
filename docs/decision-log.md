@@ -394,3 +394,16 @@ open inputs are recorded in the later Stage 3 decision below.
 - Only after confirming a rejected credential, use owner psql with verify-full
   and interactive \password tdh_app, then synchronize the application
   SecureString. Preserve the database, role grants, IAM and TLS settings.
+
+### Stage 8C production and Stage 8D delivery
+- Operator verified the public DuckDNS dashboard, Google sign-in, pending
+  denial, Admin and Manager assignment, GitHub, PyPI and Hacker News sources,
+  three sources collected with zero failures and nine metrics, successful
+  retention, both timers active and enabled, and a populated dashboard.
+- Correcting the RDS endpoint resolved URL_HOST. DB_CONNECT followed.
+  The operator reports password encoding and authentication problems resolved.
+  Subsequent collection confirms working access. The exact credential repair
+  and SQLSTATE were not supplied. No password reset is inferred.
+- Approved the restricted OIDC role, fixed SSM document and single-stream
+  receipt. Require a successful current main push, automatic rollback and
+  matching health receipt. See [Stage 8D](stage-8d.md). Live CD pending.

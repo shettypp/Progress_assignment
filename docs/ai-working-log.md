@@ -433,3 +433,19 @@
   passed. Simulations covered DNS, TCP, certificate and login failures,
   password encoding, SQLSTATE handling and success. No live probe, password
   reset or infrastructure changes were performed.
+
+### Stage 8C production and Stage 8D automation
+- Operator verified the public DuckDNS dashboard, Google sign-in, pending
+  denial, Admin and Manager assignment, GitHub, PyPI and Hacker News sources,
+  three sources collected with zero failures and nine metrics, successful
+  retention, both timers active and enabled, and a populated dashboard.
+- Correcting the RDS endpoint resolved URL_HOST. DB_CONNECT followed.
+  The operator reports password encoding and authentication problems resolved.
+  Subsequent collection confirms working access. The exact credential repair
+  and SQLSTATE were not supplied. No password reset is inferred.
+- Public HTTPS health returned ok. Verified instance tag and online agent.
+  IAM lookups denied, provider creation timed out with unknown outcome and
+  SSM CreateDocument was denied. Administrator setup must check existing state.
+- Parsed YAML and Bash after retrying with access to the isolated validator.
+  54 offline tests passed including simulated failure rollback. Await actual
+  GitHub deployment and receipt before claiming delivery.

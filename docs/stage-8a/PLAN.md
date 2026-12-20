@@ -111,9 +111,8 @@ the runtime role and EC2. Describe calls use * for regional inventory
 where listing is needed. Generated EC2 IDs use type wildcards with project
 tags or create-action conditions. The log stream prefix permits rotation.
 SSM agent channel operations require wildcard resources. The registration
-heartbeat uses regional scope before node registration. GetCommandInvocation
-has no resource-level filter and can read other known invocation results in
-this region. Never return sensitive output. GitHub cannot start a session,
+heartbeat uses regional scope before node registration. Stage 8D reads only the
+host-deploy receipt stream. Never return sensitive output. GitHub cannot start a session,
 edit the document or directly read parameters, but deployed code runs with
 application privileges. Treat protected main as a production trust boundary.
 
