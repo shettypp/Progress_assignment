@@ -423,3 +423,13 @@
   and 30 deployment tests passed, including malformed port redaction,
   database checks and suppression of log writes. No remote execution.
   Await the fixed diagnostic label before proposing a production fix.
+
+### Stage 8C DB_CONNECT investigation
+
+- Recorded the operator-reported transition from URL_HOST to DB_CONNECT
+  after endpoint correction. Added a separate read-only probe with bounded
+  connection attempts, sanitized driver classification and no raw output.
+- Compilation, Bash syntax checks and 46 offline deployment and probe tests
+  passed. Simulations covered DNS, TCP, certificate and login failures,
+  password encoding, SQLSTATE handling and success. No live probe, password
+  reset or infrastructure changes were performed.

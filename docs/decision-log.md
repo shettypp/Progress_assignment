@@ -382,3 +382,15 @@ open inputs are recorded in the later Stage 3 decision below.
 - Split the combined validations into fixed codes. The diagnostic runs
   only the database checks and skips CloudWatch writes. Normal checks
   still require log delivery. Never forward library exception text.
+
+### Stage 8C connection isolation
+
+- The operator corrected URL_HOST in the database SecureString. The next
+  8150e03 diagnostic stopped at DB_CONNECT. Authentication remains unproven.
+- Compare the endpoint exactly before connecting. Probe DNS, TCP and the
+  PostgreSQL TLS handshake with CA and hostname verification, then use the
+  existing driver settings. Report fixed labels and available SQLSTATE only.
+  A well-formed but incorrect password encoding can mimic a stale password.
+- Only after confirming a rejected credential, use owner psql with verify-full
+  and interactive \password tdh_app, then synchronize the application
+  SecureString. Preserve the database, role grants, IAM and TLS settings.
