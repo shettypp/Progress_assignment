@@ -449,3 +449,11 @@
 - Parsed YAML and Bash after retrying with access to the isolated validator.
   54 offline tests passed including simulated failure rollback. Await actual
   GitHub deployment and receipt before claiming delivery.
+
+### Stage 8D CloudShell blocker
+
+- Operator reported an account verification error in CloudShell. Converted
+  the pinned setup into Console instructions and prepared local copy-ready
+  JSON and YAML. No AWS edits, CloudShell deletion or support wait.
+- Verified the rendered policies against the pinned templates, parsed JSON
+  and compared document bytes. Activation and live CD evidence remain pending.

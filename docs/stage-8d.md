@@ -1,18 +1,47 @@
 # Stage 8D automated releases
 
-After approval, use an administrator CloudShell session in ap-south-2.
-From a clean checkout of the reviewed commit run
-`bash deploy/setup-cd.sh ACCOUNT_NUMBER`. The script checks the account,
-reuses a matching OIDC provider, creates or checks version 1 of the fixed
-Command document and creates a new role. It stops on a pre-existing role.
-Never attach the policy to an unknown trust. No host IAM change is needed.
+## Console activation without CloudShell
 
-Set the printed AWS_DEPLOY_ROLE_ARN as a GitHub repository Actions variable.
-After activation, rerun the successful **CI** push on current main if needed.
-Watch CD and require the deploy job to run and report the exact revision.
-Confirm the matching SSM command succeeded, the public HTTPS health response
-is ok and the signed-in dashboard still works. A skipped job is not evidence.
-Protect main and workflow edits. The app can access its runtime secrets.
+Use the existing administrator in the deployment account. Select Hyderabad
+(ap-south-2) for Systems Manager. Leave November resources and the EC2 role
+unchanged. Source revision `15247f61fcf6040ea384cc61fdbf824e745aee92`.
+
+1. IAM > Identity providers. Open token.actions.githubusercontent.com if
+   present and confirm sts.amazonaws.com is an audience. Reuse it unchanged.
+   If the audience is missing, stop for review. Only if absent, choose Add
+   provider > OpenID Connect, URL https://token.actions.githubusercontent.com,
+   audience sts.amazonaws.com, then Add provider.
+2. Systems Manager > Documents > Owned by me. Check team-data-hub-deploy.
+   If present, verify version 1 exactly matches the [pinned YAML](https://github.com/shettypp/Progress_assignment/blob/15247f61fcf6040ea384cc61fdbf824e745aee92/deploy/document.yml).
+   Stop on a mismatch. If absent, Create document > Command or Session,
+   name team-data-hub-deploy, type Command, editor YAML. Replace all example
+   content with the pinned file. Create and verify Active, version 1.
+   Keep it private. Do not run it manually.
+3. IAM > Roles. Stop if team-data-hub-github exists until its trust and
+   permissions are reviewed. Otherwise Create role > Custom trust policy.
+   Paste the rendered trust JSON, skip managed policies, name the role
+   team-data-hub-github and create it. Open the role > Permissions > Add
+   permissions > Create inline policy > JSON. Paste the rendered permissions
+   JSON, choose Next, name it Release and create it.
+4. [Repository Actions variables](https://github.com/shettypp/Progress_assignment/settings/variables/actions)
+   > New repository variable. Set AWS_DEPLOY_ROLE_ARN to the ARN copied from
+   the role overview. Verify any existing value before changing it.
+5. [CI runs](https://github.com/shettypp/Progress_assignment/actions/workflows/ci.yml)
+   > latest push for the current main SHA > Re-run all jobs. Wait for CI
+   success, then check [CD](https://github.com/shettypp/Progress_assignment/actions/workflows/cd.yml).
+   Require a green deploy job with Verified and the same SHA. Match its
+   command ID to Success under Systems Manager > Run Command > Command
+   history. Confirm the host-deploy receipt in /team-data-hub/app, HTTPS
+   /_stcore/health returning ok and populated metrics after sign-in.
+   A skipped job or a healthy previous release does not establish CD success.
+
+For the rendered JSON use the local console handoff or substitute the
+account ID in both [trust](stage-8a/github-trust.json) and
+[permissions](stage-8a/github-deploy.json) templates, owner ID 153827006,
+repository ID 1502984011 and instance ID i-014f2cbe2ea30c723. Keep the
+immutable subject and all conditions intact.
+
+## Deployment checks
 
 CD uses a short OIDC session after a successful main push CI run. GitHub
 can send only the named document to the tagged instance and read only the

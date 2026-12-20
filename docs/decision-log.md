@@ -407,3 +407,12 @@ open inputs are recorded in the later Stage 3 decision below.
 - Approved the restricted OIDC role, fixed SSM document and single-stream
   receipt. Require a successful current main push, automatic rollback and
   matching health receipt. See [Stage 8D](stage-8d.md). Live CD pending.
+
+### Stage 8D Console activation
+
+- The administrator reported CloudShell blocked by account verification.
+  Preserve that environment and use Console setup from 15247f6. Reuse a
+  matching provider and document. Preserve November resources and all
+  existing roles. No additional access or long-lived credentials.
+- CI passed at 15247f6 but CD skipped. Require an executed deployment,
+  matching SHA receipt, SSM success and live checks before sign-off.
