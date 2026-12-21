@@ -6,6 +6,18 @@ Progress Software take-home by Prajna. An engineering team can track a public re
 
 **Access.** Sign in with your own Google account. During OAuth testing the operator must first add you to the test audience. A first login remains pending until an Admin approves it. No shared credentials. Live Admin and Manager flows were exercised. Live Member and assessor access and a timer-triggered run remain unverified.
 
+### Evaluator Access
+
+The live application supports Google sign-in for external users. As part of the application's role-based access control, newly registered accounts require Administrator approval before accessing dashboard data.
+
+To request evaluation access:
+
+1. Sign in to the live application using your Google account.
+2. Your account will be registered and marked as pending approval.
+3. Contact prajnashetty440@gmail.com to request access.
+
+This approval mechanism is intentional and ensures secure tenant isolation and prevents unauthorized access to organizational data.
+
 ## Architecture and data model
 
 ```mermaid
